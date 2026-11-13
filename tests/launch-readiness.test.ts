@@ -26,5 +26,9 @@ test("misconfigured driver, leaked external gate, mismatched sender and DB fail"
   assert.ok(c.find(x=>x.name===name&&!x.pass),name);
 });
 test("blank env fails rather than treating missing evidence as launch ready",()=>{
- assert.ok(validateLaunchEnvironment({},"internal").filter(x=>x.pass).length<2);
+ const checks=validateLaunchEnvironment({},"internal");
+ assert.ok(checks.filter(x=>!x.pass).length>=checks.length-2);
+ for(const name of ["Production runtime","Owned sending domain","Mail hostname","Authenticated sender","Strict TLS hostname","Encryption key","Static SMTP IPv4"]){
+  assert.equal(checks.find(x=>x.name===name)?.pass,false,name);
+ }
 });
