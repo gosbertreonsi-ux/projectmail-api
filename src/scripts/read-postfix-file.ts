@@ -32,6 +32,7 @@ if(!fileStat.isFile())throw Error("MTA source must be a regular file");
 const reader=await fs.open(input,"r");
 type Cursor={version:1;sourceId:string;device:number;inode:number;offset:number};
 let state:Cursor;
+let newCursor=false;
 try{
  const saved=JSON.parse(await fs.readFile(checkpointFile,"utf8")) as Cursor;
  if(saved.version!==1||!/^[A-Za-z0-9_-]{4,64}$/.test(saved.sourceId) ||
@@ -41,6 +42,7 @@ try{
  state=saved;
 }catch(e){
  if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;
+ newCursor=true;
  state={version:1,sourceId:"log-"+randomBytes(20).toString("hex"),
   device:fileStat.dev,inode:fileStat.ino,offset:0};
 }
@@ -56,6 +58,8 @@ async function saveCursor(cursor:Cursor):Promise<void>{
  const dir=await fs.open(path.dirname(checkpointFile),"r");
  try{await dir.sync()}finally{await dir.close()}
 }
+// Persist source identity BEFORE attempting the first network delivery.
+if(newCursor)await saveCursor(state);
 async function sendEvidence(entry:NonNullable<ReturnType<typeof parseTrustedPostfixLine>>){
  const raw=Buffer.from(JSON.stringify({sourceId:state.sourceId,entries:[entry]}));
  const timestamp=String(Math.floor(Date.now()/1000));
