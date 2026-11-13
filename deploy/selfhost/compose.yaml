@@ -69,6 +69,49 @@ services:
       OTP_PEPPER: ${OTP_PEPPER:?}
       MAX_PROJECT_MESSAGES_PER_MINUTE: "20"
       MAX_PROJECT_MESSAGES_PER_DAY: "100"
+      # Release gates: customers and internal log-agent remain off until separately qualified.
+      PROJECTMAIL_ALLOW_EXTERNAL_SENDING: "false"
+      PROJECTMAIL_ENABLE_CONSOLE_AUTH: "false"
+      PROJECTMAIL_MTA_EVENTS_ENABLED: "false"
+    networks: [internal]
+  # Explicit maintenance jobs. None run automatically during API startup.
+  migrate:
+    profiles: ["maintenance"]
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://projectmail:${PG_PASSWORD:?}@db:5432/projectmail
+      PROJECTMAIL_MIGRATION_APPROVED: ${PROJECTMAIL_MIGRATION_APPROVED:-false}
+    command: ["node", "dist/scripts/migrate.js"]
+    networks: [internal]
+  preflight:
+    profiles: ["maintenance"]
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile
+    environment:
+      NODE_ENV: production
+      MAIL_DRIVER: selfhosted_smtp
+      DATABASE_URL: postgresql://projectmail:${PG_PASSWORD:?}@db:5432/projectmail
+      MAIL_DOMAIN: ${MAIL_DOMAIN:?}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME:?}
+      PROJECTMAIL_API_HOST: ${PROJECTMAIL_API_HOST:?}
+      PUBLIC_SMTP_IPV4: ${PUBLIC_SMTP_IPV4:?}
+      MAIL_DKIM_SELECTOR: ${MAIL_DKIM_SELECTOR:-mail}
+      MAIL_FROM_EMAIL: ${MAIL_FROM_EMAIL:?}
+      SMTP_USER: ${MAIL_FROM_EMAIL:?}
+      SMTP_TLS_SERVERNAME: ${MAIL_HOSTNAME:?}
+      SMTP_PORT: "587"
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+      PG_PASSWORD: ${PG_PASSWORD:?}
+      MAIL_ENCRYPTION_KEY_BASE64: ${MAIL_ENCRYPTION_KEY_BASE64:?}
+      OTP_PEPPER: ${OTP_PEPPER:?}
+      PROJECTMAIL_ALLOW_EXTERNAL_SENDING: "false"
+    command: ["node", "dist/scripts/launch-preflight.js", "--dns"]
     networks: [internal]
   caddy:
     image: caddy:2-alpine
