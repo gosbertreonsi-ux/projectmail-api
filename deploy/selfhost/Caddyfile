@@ -1,0 +1,4 @@
+{$PROJECTMAIL_API_HOST} {
+    encode gzip
+    reverse_proxy api:4004
+}
