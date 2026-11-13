@@ -4,7 +4,7 @@ import path from "node:path";
 import pg from "pg";
 const url=process.env.DATABASE_URL;
 if(!url)throw new Error("DATABASE_URL is required");
-const scripts=["001_schema.sql","002_platform_foundation.sql","003_sender_authorization.sql","004_console_auth.sql","005_console_mfa.sql"];
+const scripts=["001_schema.sql","002_platform_foundation.sql","003_sender_authorization.sql","004_console_auth.sql","005_console_mfa.sql","006_recovery_audit_events.sql"];
 const statements=await Promise.all(scripts.map(async file=>fs.readFile(path.resolve("sql",file),"utf8")));
 const client=new pg.Client({connectionString:url});
 await client.connect();
