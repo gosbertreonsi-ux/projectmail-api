@@ -44,6 +44,10 @@ export const consolePage = `<!doctype html>
     <ul id="statusList"></ul></section>
   <section class="panel"><h2>Projects</h2><ul id="projectList"></ul></section>
   <section class="panel"><h2>Sender domains</h2><ul id="domainList"></ul></section>
+  <section class="panel hidden" id="operationsPanel">
+    <h2>Platform mail operations</h2>
+    <p id="operationsStatus">Monitoring unavailable until authorized</p>
+  </section>
   <section class="panel"><h2>Customer usage & limits</h2>
     <p id="usageSummary">Loading usage…</p><p id="usagePolicy"></p>
     <ul id="usageDaily"></ul></section>
@@ -148,6 +152,16 @@ async function dashboard(){
  if(!events.events.length)row(node("deliveryEvents"),"No events yet");
  const isAdmin=["owner","admin"].includes(user.user.role);
  show("invitesPanel",isAdmin);show("auditPanel",isAdmin);
+ const isPlatformOperator=isAdmin && user.account.slug==="projectmail-internal";
+ show("operationsPanel",isPlatformOperator);
+ if(isPlatformOperator){
+  const monitor=await request("/operations");
+  node("operationsStatus").textContent=
+   "Unprocessed evidence: "+monitor.snapshot.pending+
+   " · Needs review: "+monitor.snapshot.needsReview+
+   " · Unknown messages (24h): "+monitor.snapshot.unknownMessages24h+
+   " · Alerts: "+(monitor.alerts.join(", ")||"None");
+ }
  node("inviteRole").querySelectorAll("option").forEach(opt=>{opt.disabled=user.user.role!=="owner" && ["owner","admin"].includes(opt.value)});
  if(isAdmin){
   const audit=await request("/audit");
