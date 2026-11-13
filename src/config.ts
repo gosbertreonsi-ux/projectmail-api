@@ -13,6 +13,7 @@ if (process.env.NODE_ENV === "production" && driver === "smtp") {
 }
 if (driver === "brevo") need("BREVO_API_KEY");
 if (driver === "selfhosted_smtp") readSelfHostedSmtpSettings(process.env);
+const allowExternalSending = process.env.PROJECTMAIL_ALLOW_EXTERNAL_SENDING === "true";
 const limit = Number(process.env.MAX_PROJECT_MESSAGES_PER_MINUTE ?? 30);
 const dailyLimit = Number(process.env.MAX_PROJECT_MESSAGES_PER_DAY ?? 100);
 if (!Number.isInteger(limit) || limit < 1 || limit > 300 ||
@@ -24,5 +25,5 @@ export const config = {
   databaseUrl: need("DATABASE_URL"), encryptionKey, otpPepper, driver,
   mailFromEmail: need("MAIL_FROM_EMAIL"),
   mailFromName: process.env.MAIL_FROM_NAME || "ProjectMail",
-  maxPerMinute: limit, maxPerDay: dailyLimit,
+  maxPerMinute: limit, maxPerDay: dailyLimit, allowExternalSending,
 };
