@@ -24,6 +24,7 @@ const BATCH=z.object({
 }).strict().superRefine((obj,ctx)=>{
  const seq=obj.entries.map(e=>e.sequence);
  if(new Set(seq).size!==seq.length)ctx.addIssue({code:"custom",message:"Duplicate source sequence"});
+ if(seq.some((v,i)=>i>0 && v<=seq[i-1]))ctx.addIssue({code:"custom",message:"Evidence sequence must be strictly increasing"});
 });
 export type MtaEvidence=z.infer<typeof BATCH>["entries"][number];
 export type MtaEvidenceBatch=z.infer<typeof BATCH>;
