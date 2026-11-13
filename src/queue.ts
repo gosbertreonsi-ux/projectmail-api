@@ -14,13 +14,25 @@ export async function processQueueBatch(): Promise<void> {
       failure_reason='Worker interrupted after send started; manual provider reconciliation required',updated_at=now()
       WHERE status='PROCESSING' AND lease_until < now()`);
     for(let i=0;i<8;i++) {
+      // Do not dispatch queued work for revoked keys, suspended accounts or
+      // unverified external From domains. Operators must reconcile held jobs.
       const result = await pool.query(`WITH next_job AS (
-        SELECT id FROM mail_messages WHERE status IN ('QUEUED','RETRY') AND next_attempt_at<=now()
-        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+        SELECT m.id FROM mail_messages m
+        JOIN mail_projects p ON p.id=m.project_id AND p.active=true
+        JOIN mail_accounts a ON a.id=p.account_id
+        WHERE m.status IN ('QUEUED','RETRY') AND m.next_attempt_at<=now()
+        AND (a.status='internal' OR (
+          a.status='approved' AND $1::boolean AND EXISTS (
+            SELECT 1 FROM mail_sender_domains d
+            WHERE d.account_id=a.id AND d.status='verified'
+              AND d.domain=split_part(lower(p.sender_email),'@',2)
+          )
+        ))
+        ORDER BY m.created_at FOR UPDATE OF m SKIP LOCKED LIMIT 1
       ) UPDATE mail_messages m SET status='PROCESSING', attempts=m.attempts+1,
         lease_until=now()+interval '45 seconds',updated_at=now()
         FROM next_job WHERE m.id=next_job.id
-        RETURNING m.id,m.attempts,m.encrypted_payload`);
+        RETURNING m.id,m.attempts,m.encrypted_payload`,[config.allowExternalSending]);
       const job = result.rows[0] as {id:string;attempts:number;encrypted_payload:string}|undefined;
       if (!job) break;
       try {
