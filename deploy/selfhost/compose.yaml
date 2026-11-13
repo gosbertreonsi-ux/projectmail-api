@@ -1,0 +1,89 @@
+# Not ready for public deployment until DNS, certs, PTR and port 25 are verified.
+name: projectmail-selfhost
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: projectmail
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?}
+      POSTGRES_DB: projectmail
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U projectmail -d projectmail"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [internal]
+  mailserver:
+    image: ghcr.io/docker-mailserver/docker-mailserver:15.1.0
+    hostname: ${MAIL_HOSTNAME:?}
+    restart: unless-stopped
+    ports:
+      - "25:25"  # inbound DSNs; outbound TCP/25 must also be allowed by VPS provider
+    environment:
+      PERMIT_DOCKER: none
+      SSL_TYPE: manual
+      SSL_CERT_PATH: /tmp/dms/custom-certs/fullchain.pem
+      SSL_KEY_PATH: /tmp/dms/custom-certs/privkey.pem
+      ENABLE_OPENDKIM: 1
+      ENABLE_OPENDMARC: 1
+      ENABLE_FAIL2BAN: 1
+      ENABLE_CLAMAV: 0
+      ENABLE_SPAMASSASSIN: 0
+      SPOOF_PROTECTION: 1
+      POSTFIX_INET_PROTOCOLS: ipv4
+      POSTMASTER_ADDRESS: postmaster@${MAIL_DOMAIN:?}
+    cap_add: [NET_ADMIN]
+    volumes:
+      - ./data/mail-data:/var/mail
+      - ./data/mail-state:/var/mail-state
+      - ./data/mail-logs:/var/log/mail
+      - ./data/mail-config:/tmp/docker-mailserver
+      - ./certs:/tmp/dms/custom-certs:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks: [internal]
+    # Submission :587 is not published on the public host.
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+      mailserver: {condition: service_started}
+    environment:
+      NODE_ENV: production
+      PORT: "4004"
+      DATABASE_URL: postgresql://projectmail:${PG_PASSWORD:?}@db:5432/projectmail
+      MAIL_DRIVER: selfhosted_smtp
+      SMTP_HOST: mailserver
+      SMTP_PORT: "587"
+      SMTP_USER: ${MAIL_FROM_EMAIL:?}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+      SMTP_TLS_SERVERNAME: ${MAIL_HOSTNAME:?}
+      MAIL_FROM_EMAIL: ${MAIL_FROM_EMAIL:?}
+      MAIL_FROM_NAME: ProjectMail
+      MAIL_ENCRYPTION_KEY_BASE64: ${MAIL_ENCRYPTION_KEY_BASE64:?}
+      OTP_PEPPER: ${OTP_PEPPER:?}
+      MAX_PROJECT_MESSAGES_PER_MINUTE: "20"
+      MAX_PROJECT_MESSAGES_PER_DAY: "100"
+    networks: [internal]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PROJECTMAIL_API_HOST: ${PROJECTMAIL_API_HOST:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy-config:/config
+      - ./data/caddy-data:/data
+    networks: [internal]
+networks:
+  internal:
+    driver: bridge
