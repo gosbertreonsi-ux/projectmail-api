@@ -10,6 +10,8 @@ import { assertMfaKeyConfigured, matchTotpCounter, newTotpSecret,
   provisionTotpUri, sealTotp, unsealTotp } from "./console-mfa.js";
 import { fingerprint } from "./security.js";
 import { consolePage, consoleScript, consoleStyles } from "./console-ui.js";
+import { createRecoveryCodes, isRecoveryCode, recoveryCodeHash } from "./console-recovery.js";
+import { canInvite, canReadAudit, canViewEvents, type ConsoleRole } from "./console-roles.js";
 
 type Role="owner"|"admin"|"developer"|"billing"|"viewer";
 type Principal={userId:string;email:string;accountId:string;accountSlug:string;accountName:string;role:Role;sessionId:string;token:string};
@@ -160,6 +162,64 @@ router.post("/auth/mfa/enroll",sameOrigin,async(req,res,next)=>{
     res.json({secret,uri:provisionTotpUri(secret,grant.email),expiresInSeconds:600});
   }catch(e){next(e)}
 });
+
+const recoverSchema=challengeRequest.extend({recoveryCode:z.string().min(1).max(60)});
+router.post("/auth/mfa/recover",sameOrigin,async(req,res,next)=>{
+  try {
+    const parsed=recoverSchema.safeParse(req.body);
+    if(!parsed.success || !isRecoveryCode(parsed.data.recoveryCode)){
+      res.status(400).json({error:"Invalid request"});return;
+    }
+    const {challenge,recoveryCode}=parsed.data;
+    const db=await pool.connect();
+    let sessionToken:string|null=null;
+    let verifiedEmail:string|null=null;
+    try {
+      await db.query("BEGIN");
+      const r=await db.query(`SELECT c.user_id,c.account_id,u.email,u.is_active,
+        a.status,m.user_id AS member_id
+        FROM mail_console_login_challenges c
+        JOIN mail_console_users u ON u.id=c.user_id
+        JOIN mail_accounts a ON a.id=c.account_id
+        LEFT JOIN mail_account_members m ON m.account_id=a.id AND m.user_id=u.id AND m.email=u.email
+        WHERE c.token_hash=$1 AND c.expires_at>now() AND c.consumed_at IS NULL
+          AND c.attempts<5 FOR UPDATE OF c,u`,[challengeHash(challenge)]);
+      const grant=r.rows[0] as {user_id:string;account_id:string;email:string;is_active:boolean;status:string;member_id:string|null}|undefined;
+      const allowed=grant?await reserveLoginAttempt("mfa:"+grant.email):false;
+      if(grant && grant.is_active && grant.member_id
+          && ["internal","approved"].includes(grant.status) && allowed){
+        await db.query("UPDATE mail_console_login_challenges SET attempts=attempts+1 WHERE token_hash=$1",
+          [challengeHash(challenge)]);
+        const used=await db.query(`UPDATE mail_console_recovery_codes SET used_at=now()
+          WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL RETURNING id`,
+          [grant.user_id,recoveryCodeHash(recoveryCode)]);
+        if(used.rowCount){
+          // A recovery login invalidates every older session for the user.
+          await db.query("UPDATE mail_console_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
+            [grant.user_id]);
+          await db.query("UPDATE mail_console_login_challenges SET consumed_at=now() WHERE token_hash=$1",
+            [challengeHash(challenge)]);
+          sessionToken=newConsoleSessionToken();
+          verifiedEmail=grant.email;
+          await db.query(`INSERT INTO mail_console_sessions
+            (token_hash,user_id,account_id,expires_at,mfa_verified_at)
+            VALUES($1,$2,$3,now()+($4::integer * interval '1 hour'),now())`,
+            [hashConsoleToken(sessionToken),grant.user_id,grant.account_id,CONSOLE_SESSION_TTL_HOURS]);
+          await db.query(`INSERT INTO mail_audit_events(account_id,action,actor_reference)
+            VALUES($1,'mfa.recovery.used',$2)`,[grant.account_id,grant.user_id]);
+        }
+      }
+      await db.query("COMMIT");
+    }catch(e){await db.query("ROLLBACK");throw e}
+    finally{db.release()}
+    if(!sessionToken){deny(res);return}
+    if(verifiedEmail)await clearLoginAttempt("mfa:"+verifiedEmail);
+    setSessionCookie(res,sessionToken);
+    res.json({authenticated:true,recoveryCodeUsed:true,
+      expiresInSeconds:CONSOLE_SESSION_TTL_HOURS*3600});
+  }catch(e){next(e)}
+});
+
 router.post("/auth/mfa/verify",sameOrigin,async(req,res,next)=>{
   try{
     const parsed=otpRequest.safeParse(req.body);
