@@ -7,10 +7,13 @@ import { renderTemplate, templates, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
 import consoleRoutes from "./console-routes.js";
+import mtaEventsRouter from "./mta-events-router.js";
 import { authorizeSender, SenderAuthorizationError, type AccountStatus } from "./sender-authorization.js";
 
 const app=express();
 app.disable("x-powered-by");
+// Mount raw signed MTA events before the global JSON parser, preserving exact HMAC bytes.
+app.use("/internal/mta",mtaEventsRouter);
 app.use(express.json({limit:"20kb"}));
 
 const mailSchema=z.object({
