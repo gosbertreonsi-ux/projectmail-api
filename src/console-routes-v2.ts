@@ -304,6 +304,169 @@ router.get("/me",(req,res)=>{
 router.get("/auth/csrf",(req,res)=>{
   res.json({csrfToken:csrfForToken((req as ConsoleRequest).principal!.token)});
 });
+
+function requireCsrf(req:ConsoleRequest,res:Response):boolean{
+  const p=req.principal!;
+  if(!constantEqual(req.get("x-projectmail-csrf")??"",csrfForToken(p.token))){
+    res.status(403).json({error:"CSRF verification failed"});return false;
+  }
+  return true;
+}
+router.post("/auth/recovery-codes",sameOrigin,async(req,res,next)=>{
+  try {
+    const p=(req as ConsoleRequest).principal!;
+    if(!requireCsrf(req as ConsoleRequest,res))return;
+    const parsed=z.object({totpCode:z.string().regex(/^[0-9]{6}$/)}).strict().safeParse(req.body);
+    if(!parsed.success){res.status(400).json({error:"Invalid request"});return}
+    const db=await pool.connect();
+    let codes:string[]|null=null;
+    try{
+      await db.query("BEGIN");
+      const row=await db.query(`SELECT totp_secret_ciphertext,totp_last_counter
+        FROM mail_console_users WHERE id=$1 AND is_active=true FOR UPDATE`,[p.userId]);
+      const u=row.rows[0] as {totp_secret_ciphertext:string|null;totp_last_counter:string}|undefined;
+      if(u?.totp_secret_ciphertext){
+        const counter=matchTotpCounter(unsealTotp(u.totp_secret_ciphertext),
+          parsed.data.totpCode,Date.now(),Number(u.totp_last_counter));
+        if(counter!==null){
+          await db.query("UPDATE mail_console_users SET totp_last_counter=$2 WHERE id=$1",[p.userId,counter]);
+          // Invalidate unused old recovery codes before minting replacements.
+          await db.query("DELETE FROM mail_console_recovery_codes WHERE user_id=$1 AND used_at IS NULL",[p.userId]);
+          codes=createRecoveryCodes();
+          await db.query(`INSERT INTO mail_console_recovery_codes(user_id,code_hash)
+            SELECT $1, unnest($2::text[])`,
+            [p.userId,codes.map(code=>recoveryCodeHash(code))]);
+          await db.query(`INSERT INTO mail_audit_events(account_id,action,actor_reference)
+            VALUES($1,'mfa.recovery.generated',$2)`,[p.accountId,p.userId]);
+        }
+      }
+      await db.query("COMMIT");
+    }catch(e){await db.query("ROLLBACK");throw e}finally{db.release()}
+    if(!codes){res.status(403).json({error:"Authenticator verification failed"});return}
+    res.json({codes,notice:"Save these codes offline. Each is usable once; no plaintext copies are stored."});
+  }catch(e){next(e)}
+});
+const inviteRequest=z.object({
+  email:z.email().max(254),
+  role:z.enum(["owner","admin","developer","billing","viewer"])
+}).strict();
+router.post("/invitations",sameOrigin,async(req,res,next)=>{
+  try {
+    const p=(req as ConsoleRequest).principal!;
+    if(!requireCsrf(req as ConsoleRequest,res))return;
+    const parsed=inviteRequest.safeParse(req.body);
+    if(!parsed.success){res.status(400).json({error:"Invalid request"});return}
+    const email=normalizeConsoleEmail(parsed.data.email);
+    if(!canInvite(p.role as ConsoleRole,parsed.data.role)){
+      res.status(403).json({error:"Permission denied"});return;
+    }
+    const db=await pool.connect();
+    let token:string;
+    try {
+      await db.query("BEGIN");
+      const owner=await db.query(`SELECT id,status FROM mail_accounts
+        WHERE id=$1 AND status IN ('internal','approved') FOR UPDATE`,[p.accountId]);
+      if(!owner.rows.length)throw new Error("Account not approved");
+      // This phase can only invite an already operator-provisioned, active identity.
+      // There is no public account registration or invitation-email sending yet.
+      const target=await db.query("SELECT id FROM mail_console_users WHERE email=$1 AND is_active=true",[email]);
+      if(!target.rows.length){
+        await db.query("ROLLBACK");
+        res.status(409).json({error:"Invitee must have a pre-provisioned ProjectMail identity"});return;
+      }
+      const existing=await db.query(`SELECT 1 FROM mail_account_members
+        WHERE account_id=$1 AND email=$2`,[p.accountId,email]);
+      if(existing.rows.length){
+        await db.query("ROLLBACK");
+        res.status(409).json({error:"Already a member"});return;
+      }
+      const count=await db.query(`SELECT count(*)::int AS used FROM mail_account_invitations
+        WHERE account_id=$1 AND created_at>now()-interval '24 hours'`,[p.accountId]);
+      if(Number(count.rows[0].used)>=20){
+        await db.query("ROLLBACK");
+        res.status(429).json({error:"Invitation quota reached"});return;
+      }
+      await db.query(`UPDATE mail_account_invitations SET revoked_at=now()
+        WHERE account_id=$1 AND email=$2 AND accepted_at IS NULL AND revoked_at IS NULL
+          AND expires_at<now()`,[p.accountId,email]);
+      const pending=await db.query(`SELECT 1 FROM mail_account_invitations
+        WHERE account_id=$1 AND email=$2 AND accepted_at IS NULL AND revoked_at IS NULL`,[p.accountId,email]);
+      if(pending.rows.length){
+        await db.query("ROLLBACK");
+        res.status(409).json({error:"Pending invitation already exists"});return;
+      }
+      token="pmi_"+randomBytes(32).toString("base64url");
+      await db.query(`INSERT INTO mail_account_invitations
+         (account_id,email,role,token_hash,invited_by,expires_at)
+         VALUES($1,$2,$3,$4,$5,now()+interval '7 days')`,
+         [p.accountId,email,parsed.data.role,hashConsoleToken(token),p.userId]);
+      await db.query(`INSERT INTO mail_audit_events(account_id,action,actor_reference)
+        VALUES($1,'invitation.created',$2)`,[p.accountId,p.userId]);
+      await db.query("COMMIT");
+    }catch(e){try{await db.query("ROLLBACK")}catch{}throw e}finally{db.release()}
+    res.status(201).json({invitationToken:token,expiresInSeconds:604800,
+      notice:"Hand off this invitation token through a verified private channel. It is shown only once."});
+  }catch(e){next(e)}
+});
+router.post("/invitations/accept",sameOrigin,async(req,res,next)=>{
+  try {
+    const p=(req as ConsoleRequest).principal!;
+    if(!requireCsrf(req as ConsoleRequest,res))return;
+    const parsed=z.object({token:z.string().regex(/^pmi_[A-Za-z0-9_-]{43}$/)}).strict().safeParse(req.body);
+    if(!parsed.success){res.status(400).json({error:"Invalid request"});return}
+    const db=await pool.connect();
+    let added=false;
+    try{
+      await db.query("BEGIN");
+      const invitation=await db.query(`SELECT i.id,i.account_id,i.email,i.role
+        FROM mail_account_invitations i
+        JOIN mail_accounts a ON a.id=i.account_id AND a.status IN ('internal','approved')
+        WHERE i.token_hash=$1 AND i.expires_at>now() AND i.accepted_at IS NULL
+          AND i.revoked_at IS NULL FOR UPDATE OF i`,[hashConsoleToken(parsed.data.token)]);
+      const inv=invitation.rows[0] as {id:string;account_id:string;email:string;role:ConsoleRole}|undefined;
+      if(inv && inv.email===p.email){
+        const membership=await db.query(`INSERT INTO mail_account_members(account_id,user_id,email,role)
+          VALUES($1,$2,$3,$4) ON CONFLICT(account_id,email) DO NOTHING RETURNING id`,
+          [inv.account_id,p.userId,p.email,inv.role]);
+        if(membership.rowCount){
+          await db.query("UPDATE mail_account_invitations SET accepted_at=now() WHERE id=$1",[inv.id]);
+          await db.query(`INSERT INTO mail_audit_events(account_id,action,actor_reference)
+            VALUES($1,'invitation.accepted',$2)`,[inv.account_id,p.userId]);
+          added=true;
+        }
+      }
+      await db.query("COMMIT");
+    }catch(e){await db.query("ROLLBACK");throw e}finally{db.release()}
+    if(!added){res.status(400).json({error:"Invalid or expired invitation"});return}
+    res.status(200).json({accepted:true,notice:"Sign in again using the invited account slug."});
+  }catch(e){next(e)}
+});
+router.get("/events",async(req,res,next)=>{
+  try {
+    const p=(req as ConsoleRequest).principal!;
+    if(!canViewEvents(p.role as ConsoleRole)){
+      res.status(403).json({error:"Permission denied"});return;
+    }
+    const n=Number(req.query.limit??50);
+    if(!Number.isInteger(n)||n<1||n>100){res.status(400).json({error:"Invalid limit"});return}
+    const result=await pool.query(`SELECT e.id,e.message_id,e.kind,e.source,e.created_at
+      FROM mail_delivery_events e WHERE e.account_id=$1
+      ORDER BY e.created_at DESC,e.id DESC LIMIT $2`,[p.accountId,n]);
+    res.json({events:result.rows,note:"submitted means local SMTP acceptance, not recipient delivery"});
+  }catch(e){next(e)}
+});
+router.get("/audit",async(req,res,next)=>{
+  try {
+    const p=(req as ConsoleRequest).principal!;
+    if(!canReadAudit(p.role as ConsoleRole)){
+      res.status(403).json({error:"Permission denied"});return;
+    }
+    const result=await pool.query(`SELECT action,actor_reference,created_at
+      FROM mail_audit_events WHERE account_id=$1 ORDER BY created_at DESC LIMIT 100`,[p.accountId]);
+    res.json({auditEvents:result.rows});
+  }catch(e){next(e)}
+});
+
 router.get("/projects",async(req,res,next)=>{
   try{
     const p=(req as ConsoleRequest).principal!;
