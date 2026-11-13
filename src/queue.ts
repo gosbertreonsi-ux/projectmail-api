@@ -40,7 +40,7 @@ export async function processQueueBatch(): Promise<void> {
       if (!job) break;
       try {
         const payload=JSON.parse(unseal(job.encrypted_payload,config.encryptionKey)) as Delivery;
-        const providerId=await deliver(payload);
+        const providerId=await deliver({...payload,messageId:job.id});
         // ACCEPTED means provider accepted it, not confirmed inbox delivery.
         await pool.query(`UPDATE mail_messages SET status='ACCEPTED',provider_id=$2,
           encrypted_payload=NULL,lease_until=NULL,failure_reason=NULL,updated_at=now() WHERE id=$1`,[job.id,providerId]);
