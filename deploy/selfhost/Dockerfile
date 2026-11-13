@@ -11,6 +11,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# SQL is required by the one-shot migration maintenance service.
+COPY sql ./sql
 USER node
 EXPOSE 4004
 CMD ["node","dist/server.js"]
