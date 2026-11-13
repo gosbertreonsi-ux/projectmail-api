@@ -5,7 +5,7 @@ const env:NodeJS.ProcessEnv={
  NODE_ENV:"production",MAIL_DRIVER:"selfhosted_smtp",
  DATABASE_URL:"postgresql://projectmail:secret@db:5432/projectmail",
  MAIL_DOMAIN:"ourmail.tld",MAIL_HOSTNAME:"mail.ourmail.tld",PROJECTMAIL_API_HOST:"api.ourmail.tld",
- PUBLIC_SMTP_IPV4:"203.0.113.42",MAIL_FROM_EMAIL:"hello@ourmail.tld",SMTP_USER:"hello@ourmail.tld",
+ PUBLIC_SMTP_IPV4:"8.8.8.8",MAIL_FROM_EMAIL:"hello@ourmail.tld",SMTP_USER:"hello@ourmail.tld",
  SMTP_TLS_SERVERNAME:"mail.ourmail.tld",SMTP_PORT:"587",
  SMTP_PASSWORD:"long-smtp-secret-0123456789",
  MAIL_ENCRYPTION_KEY_BASE64:Buffer.alloc(32,42).toString("base64"),
