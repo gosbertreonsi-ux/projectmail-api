@@ -44,6 +44,9 @@ export const consolePage = `<!doctype html>
     <ul id="statusList"></ul></section>
   <section class="panel"><h2>Projects</h2><ul id="projectList"></ul></section>
   <section class="panel"><h2>Sender domains</h2><ul id="domainList"></ul></section>
+  <section class="panel"><h2>Customer usage & limits</h2>
+    <p id="usageSummary">Loading usage…</p><p id="usagePolicy"></p>
+    <ul id="usageDaily"></ul></section>
   <section class="panel"><h2>Recent delivery events</h2><p>Submitted means accepted by our SMTP server, not delivered to an inbox.</p><ul id="deliveryEvents"></ul></section>
   <section class="panel"><h2>Secure MFA recovery codes</h2>
     <p>Use a fresh six-digit authenticator code to generate ten one-use recovery codes. Save them offline. Existing unused codes will be invalidated.</p>
@@ -116,8 +119,8 @@ function oneTimeText(element,text){
  element.classList.remove("hidden");
 }
 async function dashboard(){
- const [user,projects,domains,activity,events]=await Promise.all([
-   request("/me"),request("/projects"),request("/domains"),request("/summary"),request("/events")
+ const [user,projects,domains,activity,events,usage]=await Promise.all([
+   request("/me"),request("/projects"),request("/domains"),request("/summary"),request("/events"),request("/usage?days=7")
  ]);
  node("accountTitle").textContent=user.account.name;
  node("userInfo").textContent=user.user.email+" · "+user.user.role;
@@ -130,6 +133,16 @@ async function dashboard(){
    row(node("projectList"),p.display_name+" ("+p.slug+") · "+(p.active?"Active":"Disabled"));
  for(const d of domains.domains)row(node("domainList"),d.domain+" · "+d.status);
  for(const s of activity.statuses)row(node("statusList"),s.status+": "+s.count);
+ node("usageSummary").textContent="Past hour: "+usage.volume.last_hour+
+    " · Past 24 hours: "+usage.volume.last_day+
+    " · Suppressed recipients: "+usage.suppressedRecipientCount;
+ node("usagePolicy").textContent=usage.policy ?
+    "Account quota: "+usage.policy.hourly_limit+"/hour, "+usage.policy.daily_limit+
+    "/day · Recipient cap: "+usage.policy.recipient_hourly_limit+"/hour · "+
+    (usage.policy.paused?"PAUSED":"Active"): "No sending policy";
+ node("usageDaily").replaceChildren();
+ for(const day of usage.daily)row(node("usageDaily"),day.day+" · "+day.count+" messages queued");
+ if(!usage.daily.length)row(node("usageDaily"),"No recent usage");
  node("deliveryEvents").replaceChildren();
  for(const e of events.events)row(node("deliveryEvents"),e.kind+" · "+new Date(e.created_at).toLocaleString()+" · "+e.message_id);
  if(!events.events.length)row(node("deliveryEvents"),"No events yet");
