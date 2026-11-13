@@ -79,10 +79,10 @@ async function checkQuota(db:PoolClient,projectId:string,recipientHash:string):P
     WHERE pr.account_id=$1 AND m.created_at>now()-interval '1 hour'`,[policy.id]);
   if(Number(hour.rows[0].used)>=policy.hourly_limit)
     throw new ApiError(429,"Account hourly email quota reached");
-  const day=await db.query(`SELECT count(*)::int AS used
+  const accountDay=await db.query(`SELECT count(*)::int AS used
     FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
     WHERE pr.account_id=$1 AND m.created_at>now()-interval '24 hours'`,[policy.id]);
-  if(Number(day.rows[0].used)>=policy.daily_limit)
+  if(Number(accountDay.rows[0].used)>=policy.daily_limit)
     throw new ApiError(429,"Account daily email quota reached");
   const r=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '1 minute'`,[projectId]);
   if(Number(r.rows[0].used)>=config.maxPerMinute) throw new ApiError(429,"Project minute quota reached; try again later");
