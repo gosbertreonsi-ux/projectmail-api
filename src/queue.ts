@@ -20,6 +20,7 @@ export async function processQueueBatch(): Promise<void> {
         SELECT m.id FROM mail_messages m
         JOIN mail_projects p ON p.id=m.project_id AND p.active=true
         JOIN mail_accounts a ON a.id=p.account_id
+        JOIN mail_account_sending_policies policy ON policy.account_id=a.id AND policy.paused=false
         WHERE m.status IN ('QUEUED','RETRY') AND m.next_attempt_at<=now()
         AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.account_id=a.id AND s.recipient_hash=m.recipient_hash)
         AND (a.status='internal' OR (

@@ -20,7 +20,9 @@
     "account:approve": "tsx src/scripts/approve-account.ts",
     "sender:set": "tsx src/scripts/set-project-sender.ts",
     "console:user:add": "tsx src/scripts/console-user-add.ts",
-    "test:integration": "node --import tsx --test --test-concurrency=1 tests/integration/*.test.ts"
+    "test:integration": "node --import tsx --test --test-concurrency=1 tests/integration/*.test.ts",
+    "feedback:import": "tsx src/scripts/import-trusted-feedback.ts",
+    "account:policy": "tsx src/scripts/account-policy.ts"
   },
   "dependencies": {
     "express": "^5.2.1",

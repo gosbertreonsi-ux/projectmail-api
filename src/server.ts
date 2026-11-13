@@ -60,6 +60,30 @@ async function locked<T>(projectId:string,fn:(client:PoolClient)=>Promise<T>):Pr
   } catch(e){await db.query("ROLLBACK");throw e} finally{db.release()}
 }
 async function checkQuota(db:PoolClient,projectId:string,recipientHash:string):Promise<void>{
+  // Serialize quota checks for ALL projects in an account. The outer
+  // transaction locks the project first; this account lock prevents races
+  // across multiple projects using the same customer quota.
+  const owner=await db.query(`SELECT a.id,a.status,
+      p.hourly_limit,p.daily_limit,p.paused
+    FROM mail_projects project JOIN mail_accounts a ON a.id=project.account_id
+    LEFT JOIN mail_account_sending_policies p ON p.account_id=a.id
+    WHERE project.id=$1 FOR UPDATE OF a`,[projectId]);
+  const policy=owner.rows[0] as {id:string;status:string;hourly_limit:number|null;
+    daily_limit:number|null;paused:boolean|null}|undefined;
+  if(!policy || policy.paused!==false
+      || !["internal","approved"].includes(policy.status)
+      || !policy.hourly_limit || !policy.daily_limit)
+    throw new ApiError(403,"Account sending policy missing, paused or inactive");
+  const hour=await db.query(`SELECT count(*)::int AS used
+    FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
+    WHERE pr.account_id=$1 AND m.created_at>now()-interval '1 hour'`,[policy.id]);
+  if(Number(hour.rows[0].used)>=policy.hourly_limit)
+    throw new ApiError(429,"Account hourly email quota reached");
+  const accountDay=await db.query(`SELECT count(*)::int AS used
+    FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
+    WHERE pr.account_id=$1 AND m.created_at>now()-interval '24 hours'`,[policy.id]);
+  if(Number(accountDay.rows[0].used)>=policy.daily_limit)
+    throw new ApiError(429,"Account daily email quota reached");
   const r=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '1 minute'`,[projectId]);
   if(Number(r.rows[0].used)>=config.maxPerMinute) throw new ApiError(429,"Project minute quota reached; try again later");
   const day=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '24 hours'`,[projectId]);
