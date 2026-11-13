@@ -51,9 +51,8 @@ async function send(key:string,to:string,id:string){
 }
 test("trusted MTA feedback suppresses hard bounces and account limits span projects",async t=>{
  const pool=new pg.Pool({connectionString:url});
- t.after(async()=>pool.end());
  const db=await pool.connect();
- t.after(()=>db.release());
+ t.after(async()=>{db.release();await pool.end()});
  const suffix=randomUUID().slice(0,8);
  const a=await createAccount(db,"limit-a-"+suffix,2);
  const b=await createAccount(db,"limit-b-"+suffix,5);
