@@ -25,7 +25,8 @@ export async function processQueueBatch(): Promise<void> {
           a.status='approved' AND $1::boolean AND EXISTS (
             SELECT 1 FROM mail_sender_domains d
             WHERE d.account_id=a.id AND d.status='verified'
-              AND d.domain=split_part(lower(p.sender_email),'@',2)
+              AND d.domain=m.sender_domain
+              AND m.sender_domain=split_part(lower(p.sender_email),'@',2)
           )
         ))
         ORDER BY m.created_at FOR UPDATE OF m SKIP LOCKED LIMIT 1
