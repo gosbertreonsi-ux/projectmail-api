@@ -5,6 +5,15 @@ import { normalizeSenderDomain } from "./domain-verification.js";
 export type LaunchProfile="internal"|"commercial";
 export type LaunchCheck={name:string;pass:boolean;detail:string};
 const PLACEHOLDER=/replace|example\.com|example\.org|placeholder|change-me|<|>/i;
+function isRoutableIPv4(ip:string):boolean{
+ if(isIP(ip)!==4)return false;
+ const [a,b,c]=ip.split(".").map(Number);
+ return !(a===0||a===10||a===127||a>=224||a===169&&b===254||
+   a===172&&b>=16&&b<=31||a===192&&b===168||
+   a===100&&b>=64&&b<=127||a===192&&b===0&&c===2||
+   a===198&&b===51&&c===100||a===203&&b===0&&c===113||
+   a===198&&b>=18&&b<=19||a===255);
+}
 const hostRegex=/^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 const good=(name:string,pass:boolean,detail:string):LaunchCheck=>({name,pass,detail});
 const value=(env:NodeJS.ProcessEnv,key:string)=>String(env[key]??"").trim();
@@ -35,7 +44,7 @@ export function validateLaunchEnvironment(env:NodeJS.ProcessEnv,profile:LaunchPr
   good("Owned sending domain",domainValid&&!PLACEHOLDER.test(domain),"MAIL_DOMAIN must be a real delegable domain"),
   good("Mail hostname",domainValid&&hostnameValid(mailhost)&&mailBound,"MAIL_HOSTNAME must be a real hostname under MAIL_DOMAIN"),
   good("API hostname",domainValid&&hostnameValid(apihost)&&apiBound&&apihost!==mailhost,"PROJECTMAIL_API_HOST must be distinct and under MAIL_DOMAIN"),
-  good("Static SMTP IPv4",isIP(publicIp)===4&&!/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)/.test(publicIp),"PUBLIC_SMTP_IPV4 must be a public routable server IPv4"),
+  good("Static SMTP IPv4",isRoutableIPv4(publicIp),"PUBLIC_SMTP_IPV4 must be a public routable server IPv4"),
   good("Sender identity",sender.endsWith("@"+domain)&&sender.indexOf("@")>0&&!PLACEHOLDER.test(sender),"MAIL_FROM_EMAIL must use verified MAIL_DOMAIN"),
   good("Authenticated sender",sender===smtpUser,"SMTP_USER must match MAIL_FROM_EMAIL"),
   good("Strict TLS hostname",tlsName===mailhost,"SMTP_TLS_SERVERNAME must match MAIL_HOSTNAME certificate"),
@@ -60,8 +69,8 @@ export async function validateLaunchDns(env:NodeJS.ProcessEnv):Promise<LaunchChe
  const selector=value(env,"MAIL_DKIM_SELECTOR")||"mail";
  if(!hostRegex.test(domain)||!hostRegex.test(hostname)||isIP(ip)!==4||
    !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(selector))return [good("DNS prerequisites",false,"Set real domain, hostname, IP and DKIM selector first")];
- const [a,ptr,mx,spfTxt,dkimTxt,dmarcTxt]=await Promise.all([
-  rr(resolve4(hostname)),rr(reverse(ip)),rr(resolveMx(domain)),
+ const [a,apiA,ptr,mx,spfTxt,dkimTxt,dmarcTxt]=await Promise.all([
+  rr(resolve4(hostname)),rr(resolve4(value(env,"PROJECTMAIL_API_HOST"))),rr(reverse(ip)),rr(resolveMx(domain)),
   rr(resolveTxt(domain)),rr(resolveTxt(selector+"._domainkey."+domain)),
   rr(resolveTxt("_dmarc."+domain))
  ]);
@@ -70,6 +79,7 @@ export async function validateLaunchDns(env:NodeJS.ProcessEnv):Promise<LaunchChe
  const dmarc=(dmarcTxt??[]).map(parts=>parts.join("")).filter(v=>v.trim().startsWith("v=DMARC1"));
  return [
   good("Forward DNS",!!a?.includes(ip),"MAIL_HOSTNAME A must point to public SMTP IPv4"),
+  good("HTTPS API A record",!!apiA?.includes(ip),"PROJECTMAIL_API_HOST must reach the VPS"),
   good("Reverse DNS",!!ptr?.some(v=>v.replace(/\.$/,"").toLowerCase()===hostname),"VPS provider PTR must match MAIL_HOSTNAME"),
   good("Domain MX",!!mx?.some(v=>v.exchange.replace(/\.$/,"").toLowerCase()===hostname),"Create receiving route for bounces/postmaster, without overwriting other mail"),
   good("Unique SPF",spf.length===1&&new RegExp("(?:^|\\s)ip4:"+ip.replace(/\./g,"\\.")+"(?:\\s|$)").test(spf[0]),"Exactly one SPF record must authorize the static SMTP IPv4"),
