@@ -45,7 +45,7 @@ export async function applyTrustedFeedback(db:Client,events:TrustedFeedbackEvent
     const persisted=await db.query(`INSERT INTO mail_delivery_events
       (account_id,message_id,kind,diagnostic_code,source,provider_event_key)
       VALUES($1,$2,$3,$4,'trusted_mta_manual',$5)
-      ON CONFLICT (provider_event_key) DO NOTHING RETURNING id`,
+      ON CONFLICT DO NOTHING RETURNING id`,
       [account_id,id,event.kind,event.diagnosticCode??null,digest]);
     if(!persisted.rowCount){duplicates++;continue}
     inserted++;
