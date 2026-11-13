@@ -113,6 +113,22 @@ services:
       PROJECTMAIL_ALLOW_EXTERNAL_SENDING: "false"
     command: ["node", "dist/scripts/launch-preflight.js", "--dns"]
     networks: [internal]
+  smtpcheck:
+    profiles: ["maintenance"]
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile
+    depends_on: [mailserver]
+    environment:
+      NODE_ENV: production
+      MAIL_FROM_EMAIL: ${MAIL_FROM_EMAIL:?}
+      SMTP_USER: ${MAIL_FROM_EMAIL:?}
+      SMTP_HOST: mailserver
+      SMTP_PORT: "587"
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+      SMTP_TLS_SERVERNAME: ${MAIL_HOSTNAME:?}
+    command: ["node", "dist/scripts/smtp-verify.js"]
+    networks: [internal]
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
