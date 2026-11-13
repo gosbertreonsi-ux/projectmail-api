@@ -5,3 +5,8 @@ dist/
 !.env.example
 *.log
 coverage/
+
+# Self-hosted server secrets and state
+deploy/selfhost/stack.env
+deploy/selfhost/data/
+deploy/selfhost/certs/
