@@ -95,8 +95,9 @@ async function queueMessage(db:PoolClient,args:{projectId:string;idempotencyKey:
   await checkQuota(db,args.projectId,recipientHash);
   const id=freshId();
   const ciphertext=seal(JSON.stringify({to:args.email,subject:args.subject,text:args.text,fromEmail}),config.encryptionKey);
-  await db.query(`INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,encrypted_payload,challenge_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[id,args.projectId,args.idempotencyKey,args.digest,recipientHash,maskedEmail(args.email),args.template,ciphertext,args.challengeId??null]);
+  const senderDomain=fromEmail.split("@").at(-1)?.toLowerCase() ?? "";
+  await db.query(`INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,encrypted_payload,challenge_id,sender_domain)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,args.projectId,args.idempotencyKey,args.digest,recipientHash,maskedEmail(args.email),args.template,ciphertext,args.challengeId??null,senderDomain]);
   return {id,status:"QUEUED",duplicate:false,challengeId:args.challengeId??null};
 }
 app.get("/v1/project",asyncHandler(async(req,res)=>{res.json({project:{slug:project(req).slug,name:project(req).display_name}});}));
