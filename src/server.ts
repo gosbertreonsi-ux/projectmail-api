@@ -1,0 +1,153 @@
+import express, {type Request,type Response,type NextFunction} from "express";
+import { z } from "zod";
+import { config } from "./config.js";
+import { pool } from "./db.js";
+import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issueCode, codeHash, equalDigest, requestHash } from "./security.js";
+import { renderTemplate, templates, type Template } from "./templates.js";
+import { processQueueBatch, startQueueWorker } from "./queue.js";
+import type { PoolClient } from "pg";
+
+const app=express();
+app.disable("x-powered-by");
+app.use(express.json({limit:"20kb"}));
+
+const mailSchema=z.object({
+  to:z.email().max(254),template:z.enum(templates as [Template,...Template[]]),
+  data:z.record(z.string(),z.string().max(10_000)).refine(v=>Object.keys(v).length<=15),
+}).strict();
+const otpIssueSchema=z.object({email:z.email().max(254),purpose:z.enum(["email_verification","password_reset"]),appName:z.string().trim().min(1).max(80)}).strict();
+const otpVerifySchema=z.object({challengeId:z.uuid(),email:z.email().max(254),purpose:z.enum(["email_verification","password_reset"]),code:z.string().regex(/^\d{8}$/)}).strict();
+const keySchema=z.string().min(30).max(150);
+
+type Project={id:string;slug:string;display_name:string};
+type AuthRequest=Request & {project?:Project};
+class ApiError extends Error {constructor(public code:number,message:string){super(message);}}
+function asyncHandler(fn:(req:AuthRequest,res:Response)=>Promise<void>) {
+  return (req:AuthRequest,res:Response,next:NextFunction)=>{void fn(req,res).catch(next);};
+}
+function idempotency(req:Request):string {
+  const s=req.header("idempotency-key")?.trim();
+  if(!s || !/^[a-zA-Z0-9._:-]{8,120}$/.test(s)) throw new ApiError(400,"Idempotency-Key header must be 8-120 safe characters");
+  return s;
+}
+function project(req:AuthRequest):Project {
+  if(!req.project)throw new ApiError(401,"Unauthorized");
+  return req.project;
+}
+async function authenticate(req:AuthRequest,res:Response,next:NextFunction):Promise<void>{
+  try {
+    const auth=req.header("authorization")??"";
+    if(!auth.startsWith("Bearer "))throw new ApiError(401,"A server-side project API key is required");
+    const key=keySchema.parse(auth.slice(7));
+    const result=await pool.query(`SELECT id,slug,display_name FROM mail_projects WHERE api_key_hash=$1 AND active=true`,[keyHash(key)]);
+    if(!result.rows[0])throw new ApiError(401,"Invalid project API key");
+    req.project=result.rows[0] as Project;next();
+  } catch(e){next(e)}
+}
+app.get("/health",(_req,res)=>{res.json({ok:true,service:"ProjectMail API",version:"0.1.0"});});
+app.get("/ready",asyncHandler(async (_req,res)=>{await pool.query("SELECT 1");res.json({ready:true});}));
+app.use("/v1",(req:AuthRequest,res,next)=>{void authenticate(req,res,next);});
+
+async function locked<T>(projectId:string,fn:(client:PoolClient)=>Promise<T>):Promise<T>{
+  const db=await pool.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("SELECT id FROM mail_projects WHERE id=$1 FOR UPDATE",[projectId]);
+    const value=await fn(db);await db.query("COMMIT");return value;
+  } catch(e){await db.query("ROLLBACK");throw e} finally{db.release()}
+}
+async function checkQuota(db:PoolClient,projectId:string,recipientHash:string):Promise<void>{
+  const r=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '1 minute'`,[projectId]);
+  if(Number(r.rows[0].used)>=config.maxPerMinute) throw new ApiError(429,"Project minute quota reached; try again later");
+  const day=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '24 hours'`,[projectId]);
+  if(Number(day.rows[0].used)>=config.maxPerDay) throw new ApiError(429,"Project daily mail quota reached");
+  const recipient=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND recipient_hash=$2 AND created_at>now()-interval '1 hour'`,[projectId,recipientHash]);
+  if(Number(recipient.rows[0].used)>=10) throw new ApiError(429,"Recipient hourly mail quota reached");
+}
+async function queueMessage(db:PoolClient,args:{projectId:string;idempotencyKey:string;digest:string;email:string;template:string;subject:string;text:string;challengeId?:string}):Promise<{id:string;status:string;duplicate:boolean;challengeId:string|null}>{
+  const previous=await db.query(`SELECT id,status,request_digest,challenge_id FROM mail_messages WHERE project_id=$1 AND idempotency_key=$2`,[args.projectId,args.idempotencyKey]);
+  if(previous.rows[0]) {
+    const m=previous.rows[0];if(m.request_digest!==args.digest)throw new ApiError(409,"Idempotency key reused for different content");
+    return {id:m.id,status:m.status,duplicate:true,challengeId:m.challenge_id};
+  }
+  const recipientHash=fingerprint(config.otpPepper,args.email);
+  await checkQuota(db,args.projectId,recipientHash);
+  const id=freshId();
+  const ciphertext=seal(JSON.stringify({to:args.email,subject:args.subject,text:args.text}),config.encryptionKey);
+  await db.query(`INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,encrypted_payload,challenge_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[id,args.projectId,args.idempotencyKey,args.digest,recipientHash,maskedEmail(args.email),args.template,ciphertext,args.challengeId??null]);
+  return {id,status:"QUEUED",duplicate:false,challengeId:args.challengeId??null};
+}
+app.get("/v1/project",asyncHandler(async(req,res)=>{res.json({project:{slug:project(req).slug,name:project(req).display_name}});}));
+app.get("/v1/templates",(_req,res)=>{res.json({templates});});
+app.post("/v1/messages",asyncHandler(async(req,res)=>{
+  const p=project(req), data=mailSchema.parse(req.body),key=idempotency(req);
+  const recipient=normalizedEmail(data.to);
+  const rendered=renderTemplate(data.template,data.data);
+  const digest=requestHash(config.otpPepper,{recipient,template:data.template,data:data.data});
+  const job=await locked(p.id,db=>queueMessage(db,{projectId:p.id,idempotencyKey:key,digest,email:recipient,template:data.template,...rendered}));
+  res.status(202).json({messageId:job.id,status:job.status,duplicate:job.duplicate,note:"Accepted into queue; inbox delivery is not confirmed"});
+  if(!job.duplicate)void processQueueBatch().catch(()=>console.error("Queue processing failed"));
+}));
+app.get("/v1/messages/:id",asyncHandler(async(req,res)=>{
+  const messageId=z.uuid().parse(req.params.id),p=project(req);
+  const r=await pool.query(`SELECT id,template,recipient_mask,status,attempts,created_at,updated_at,failure_reason,provider_id
+    FROM mail_messages WHERE id=$1 AND project_id=$2`,[messageId,p.id]);
+  if(!r.rows[0])throw new ApiError(404,"Message not found");
+  res.setHeader("Cache-Control","no-store");res.json({message:r.rows[0],note:"ACCEPTED means provider acceptance, not inbox delivery"});
+}));
+app.get("/v1/stats",asyncHandler(async(req,res)=>{
+  const r=await pool.query(`SELECT status,count(*)::int AS count FROM mail_messages WHERE project_id=$1 GROUP BY status`,[project(req).id]);
+  res.json({statusCounts:r.rows});
+}));
+app.post("/v1/otp/issue",asyncHandler(async(req,res)=>{
+  const p=project(req),input=otpIssueSchema.parse(req.body),key=idempotency(req);
+  const email=normalizedEmail(input.email), emailHash=fingerprint(config.otpPepper,email);
+  const digest=requestHash(config.otpPepper,{email,purpose:input.purpose,appName:input.appName});
+  const result=await locked(p.id,async db=>{
+    const prev=await db.query(`SELECT id,status,request_digest,challenge_id FROM mail_messages WHERE project_id=$1 AND idempotency_key=$2`,[p.id,key]);
+    if(prev.rows[0]) {
+      if(prev.rows[0].request_digest!==digest)throw new ApiError(409,"Idempotency key reused for different content");
+      return {messageId:prev.rows[0].id,challengeId:prev.rows[0].challenge_id,duplicate:true};
+    }
+    const recent=await db.query(`SELECT count(*)::int AS used,max(created_at) AS last FROM mail_otp_challenges
+      WHERE project_id=$1 AND email_hash=$2 AND purpose=$3 AND created_at>now()-interval '15 minutes'`,[p.id,emailHash,input.purpose]);
+    const n=recent.rows[0];
+    if(Number(n.used)>=3)throw new ApiError(429,"Too many codes requested; try again later");
+    if(n.last && Date.now()-new Date(n.last).getTime()<60_000)throw new ApiError(429,"Wait 60 seconds before requesting another code");
+    const challengeId=freshId(),code=issueCode();
+    const {subject,text}=renderTemplate("otp_code",{code,appName:input.appName});
+    await db.query(`UPDATE mail_otp_challenges SET invalidated_at=now() WHERE project_id=$1 AND email_hash=$2 AND purpose=$3 AND consumed_at IS NULL AND invalidated_at IS NULL`,[p.id,emailHash,input.purpose]);
+    await db.query(`INSERT INTO mail_otp_challenges(id,project_id,email_hash,purpose,code_hash,expires_at)
+      VALUES($1,$2,$3,$4,$5,now()+interval '10 minutes')`,[challengeId,p.id,emailHash,input.purpose,codeHash(config.otpPepper,challengeId,emailHash,input.purpose,code)]);
+    const job=await queueMessage(db,{projectId:p.id,idempotencyKey:key,digest,email,template:"otp_code",subject,text,challengeId});
+    return {messageId:job.id,challengeId,duplicate:false};
+  });
+  res.status(202).json({...result,status:"QUEUED",expiresInSeconds:600});
+  if(!result.duplicate)void processQueueBatch().catch(()=>console.error("Queue processing failed"));
+}));
+app.post("/v1/otp/verify",asyncHandler(async(req,res)=>{
+  const p=project(req),input=otpVerifySchema.parse(req.body),emailHash=fingerprint(config.otpPepper,input.email);
+  const db=await pool.connect();let verified=false;
+  try {
+    await db.query("BEGIN");
+    const r=await db.query(`SELECT * FROM mail_otp_challenges WHERE id=$1 AND project_id=$2 FOR UPDATE`,[input.challengeId,p.id]);
+    const c=r.rows[0];
+    if(c && c.email_hash===emailHash && c.purpose===input.purpose && !c.consumed_at && !c.invalidated_at && new Date(c.expires_at).getTime()>Date.now() && c.attempts<5){
+      const actual=codeHash(config.otpPepper,c.id,emailHash,input.purpose,input.code);
+      verified=equalDigest(c.code_hash,actual);
+      await db.query(`UPDATE mail_otp_challenges SET attempts=attempts+1,consumed_at=CASE WHEN $2::boolean THEN now() ELSE consumed_at END WHERE id=$1`,[c.id,verified]);
+    }
+    await db.query("COMMIT");
+  } catch(e){await db.query("ROLLBACK");throw e} finally{db.release()}
+  res.setHeader("Cache-Control","no-store");res.status(verified?200:400).json({verified});
+}));
+app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
+  if(err instanceof ApiError){res.status(err.code).json({error:err.message});return}
+  if(err instanceof z.ZodError){res.status(400).json({error:"Invalid request",issues:err.issues.map(i=>({path:i.path.join("."),message:i.message}))});return}
+  // Never log request body, credentials, recipient, plaintext OTP or encrypted payload.
+  console.error("Mail API request failed",err instanceof Error?err.name:"unknown");
+  res.status(500).json({error:"Internal server error"});
+});
+startQueueWorker();
+app.listen(config.port,"0.0.0.0",()=>console.log(`ProjectMail API listening on :${config.port}`));

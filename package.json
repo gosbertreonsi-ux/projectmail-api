@@ -1,0 +1,33 @@
+{
+  "name": "projectmail-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.ts",
+    "db:migrate": "tsx src/scripts/migrate.ts",
+    "project:add": "tsx src/scripts/add-project.ts",
+    "project:rotate": "tsx src/scripts/rotate-project.ts"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "nodemailer": "^7.0.0",
+    "pg": "^8.16.0",
+    "zod": "^4.0.0",
+    "dotenv": "^17.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "tsx": "^4.20.0",
+    "@types/node": "^24.0.0",
+    "@types/express": "^5.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/nodemailer": "^7.0.0"
+  }
+}

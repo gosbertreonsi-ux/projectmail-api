@@ -1,0 +1,26 @@
+import "dotenv/config";
+export type Driver = "smtp" | "brevo";
+function need(name: string): string { const v = process.env[name]; if (!v) throw new Error(`${name} is required`); return v; }
+const encryptionKey = need("MAIL_ENCRYPTION_KEY_BASE64");
+if (Buffer.from(encryptionKey, "base64").length !== 32) throw new Error("MAIL_ENCRYPTION_KEY_BASE64 requires 32 random bytes in base64");
+const otpPepper = need("OTP_PEPPER");
+if (Buffer.byteLength(otpPepper, "utf8") < 32 || otpPepper === encryptionKey) throw new Error("Set a distinct 32+ byte OTP_PEPPER");
+const driver = (process.env.MAIL_DRIVER ?? "smtp") as Driver;
+if (!["smtp","brevo"].includes(driver)) throw new Error("MAIL_DRIVER must be smtp or brevo");
+if (process.env.NODE_ENV === "production" && driver === "smtp") {
+  throw new Error("Production SMTP is not enabled by this starter. Use verified Brevo HTTPS delivery.");
+}
+if (driver === "brevo") need("BREVO_API_KEY");
+const limit = Number(process.env.MAX_PROJECT_MESSAGES_PER_MINUTE ?? 30);
+const dailyLimit = Number(process.env.MAX_PROJECT_MESSAGES_PER_DAY ?? 100);
+if (!Number.isInteger(limit) || limit < 1 || limit > 300 ||
+    !Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 10000) {
+  throw new Error("Invalid message quota");
+}
+export const config = {
+  port: Number(process.env.PORT || 4004),
+  databaseUrl: need("DATABASE_URL"), encryptionKey, otpPepper, driver,
+  mailFromEmail: need("MAIL_FROM_EMAIL"),
+  mailFromName: process.env.MAIL_FROM_NAME || "ProjectMail",
+  maxPerMinute: limit, maxPerDay: dailyLimit,
+};

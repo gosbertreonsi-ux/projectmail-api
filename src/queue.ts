@@ -1,0 +1,53 @@
+import { pool } from "./db.js";
+import { config } from "./config.js";
+import { unseal } from "./security.js";
+import { deliver, TransientRejected, PermanentRejected, type Delivery } from "./providers.js";
+
+let ticking = false;
+export async function processQueueBatch(): Promise<void> {
+  if (ticking) return;
+  ticking = true;
+  try {
+    // A lease that expires after a crash is UNKNOWN rather than auto-retried:
+    // a provider may have accepted the email before the process died.
+    await pool.query(`UPDATE mail_messages SET status='UNKNOWN', encrypted_payload=NULL,
+      failure_reason='Worker interrupted after send started; manual provider reconciliation required',updated_at=now()
+      WHERE status='PROCESSING' AND lease_until < now()`);
+    for(let i=0;i<8;i++) {
+      const result = await pool.query(`WITH next_job AS (
+        SELECT id FROM mail_messages WHERE status IN ('QUEUED','RETRY') AND next_attempt_at<=now()
+        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+      ) UPDATE mail_messages m SET status='PROCESSING', attempts=m.attempts+1,
+        lease_until=now()+interval '45 seconds',updated_at=now()
+        FROM next_job WHERE m.id=next_job.id
+        RETURNING m.id,m.attempts,m.encrypted_payload`);
+      const job = result.rows[0] as {id:string;attempts:number;encrypted_payload:string}|undefined;
+      if (!job) break;
+      try {
+        const payload=JSON.parse(unseal(job.encrypted_payload,config.encryptionKey)) as Delivery;
+        const providerId=await deliver(payload);
+        // ACCEPTED means provider accepted it, not confirmed inbox delivery.
+        await pool.query(`UPDATE mail_messages SET status='ACCEPTED',provider_id=$2,
+          encrypted_payload=NULL,lease_until=NULL,failure_reason=NULL,updated_at=now() WHERE id=$1`,[job.id,providerId]);
+      } catch(e) {
+        const reason=e instanceof Error?e.message:"Delivery failed";
+        if (e instanceof TransientRejected && job.attempts<5) {
+          const delay=Math.min(300,5*2**job.attempts);
+          await pool.query(`UPDATE mail_messages SET status='RETRY',next_attempt_at=now()+($2::int*interval '1 second'),
+            lease_until=NULL,failure_reason=$3,updated_at=now() WHERE id=$1`,[job.id,delay,reason.slice(0,250)]);
+        } else if (e instanceof TransientRejected || e instanceof PermanentRejected) {
+          await pool.query(`UPDATE mail_messages SET status='FAILED',encrypted_payload=NULL,
+            lease_until=NULL,failure_reason=$2,updated_at=now() WHERE id=$1`,[job.id,reason.slice(0,250)]);
+        } else {
+          // Timeouts are ambiguous; do not blindly resend or log payload.
+          await pool.query(`UPDATE mail_messages SET status='UNKNOWN',encrypted_payload=NULL,
+            lease_until=NULL,failure_reason='Provider result ambiguous; manual review required',updated_at=now() WHERE id=$1`,[job.id]);
+        }
+      }
+    }
+  } finally { ticking=false; }
+}
+export function startQueueWorker(): void {
+  const interval=setInterval(()=>{void processQueueBatch().catch(()=>console.error("Queue processing failed"));},1500);
+  interval.unref();
+}
