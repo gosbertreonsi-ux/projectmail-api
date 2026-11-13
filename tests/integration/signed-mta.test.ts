@@ -98,7 +98,7 @@ test("HMAC-gated ingestion and scoped customer usage across two accounts",async 
  assert.equal((await db.query("SELECT 1 FROM mail_suppressions WHERE account_id=$1 AND recipient_hash=$2",[a,originalHash])).rowCount,1);
  assert.equal((await db.query("SELECT 1 FROM mail_suppressions WHERE account_id=$1 AND recipient_hash=$2",[b,originalHash])).rowCount,0);
  const forged=body([{...event,eventId:"postfix-remote-"+suf+"-other",
-  smtpMessageId:rfcMessageId(accepted,"forged.example.org")}]);
+  smtpMessageId:rfcMessageId(accepted,"no-reply@forged.example.org")}]);
  assert.equal((await signed(forged)).status,409);
  const unsent=randomUUID();
  await db.query(`INSERT INTO mail_messages
