@@ -25,7 +25,10 @@
     "account:policy": "tsx src/scripts/account-policy.ts",
     "mta:log-bridge": "tsx src/scripts/relay-postfix-logs.ts",
     "mta:durable-log-reader": "tsx src/scripts/read-postfix-file.ts",
-    "mta:health": "tsx src/scripts/check-mta-health.ts"
+    "mta:health": "tsx src/scripts/check-mta-health.ts",
+    "launch:preflight": "tsx src/scripts/launch-preflight.ts --dns",
+    "smtp:verify": "tsx src/scripts/smtp-verify.ts",
+    "launch:unit": "npm run test && npm run build"
   },
   "dependencies": {
     "express": "^5.2.1",
