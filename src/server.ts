@@ -8,6 +8,7 @@ import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
 import consoleRoutes from "./console-routes.js";
 import mtaEventsRouter from "./mta-events-router.js";
+import { startMtaEvidenceWorker } from "./mta-journal.js";
 import { authorizeSender, SenderAuthorizationError, type AccountStatus } from "./sender-authorization.js";
 
 const app=express();
@@ -207,4 +208,5 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   res.status(500).json({error:"Internal server error"});
 });
 startQueueWorker();
+startMtaEvidenceWorker();
 app.listen(config.port,"0.0.0.0",()=>console.log(`ProjectMail API listening on :${config.port}`));

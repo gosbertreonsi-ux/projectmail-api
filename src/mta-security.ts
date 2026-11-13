@@ -28,10 +28,10 @@ export function mtaSignature(secret:string,timestamp:string,nonce:string,raw:Buf
    .update("projectmail-mta-v1\n"+timestamp+"\n"+nonce+"\n")
    .update(raw).digest("hex");
 }
-export function verifySignedMtaRequest(input:{
+export function verifySignedMtaEnvelope(input:{
  raw:Buffer; agentId:unknown; timestamp:unknown; nonce:unknown; signature:unknown;
  secret:string; expectedAgent:string; nowMs?:number;
-}):{agentId:string;nonce:string;events:MtaEvent[]}{
+}):{agentId:string;nonce:string}{
  const {raw,secret,expectedAgent}=input;
  if(typeof input.agentId!=="string"||input.agentId!==expectedAgent
    || !/^[A-Za-z0-9_-]{3,40}$/.test(input.agentId))throw Error("Invalid MTA credentials");
@@ -49,7 +49,7 @@ export function verifySignedMtaRequest(input:{
  const valid=mtaSignature(secret,input.timestamp,input.nonce,raw);
  if(!timingSafeEqual(Buffer.from(valid,"hex"),Buffer.from(input.signature,"hex")))
    throw Error("MTA signature does not match");
- return {agentId:input.agentId,nonce:input.nonce,events:parseMtaEvents(raw)};
+ return {agentId:input.agentId,nonce:input.nonce};
 }
 export function rfcMessageId(messageId:string,fromEmail:string):string {
  if(!z.uuid().safeParse(messageId).success)throw Error("Invalid ProjectMail message ID");
@@ -57,4 +57,11 @@ export function rfcMessageId(messageId:string,fromEmail:string):string {
  if(!domain || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain))
    throw Error("Invalid sender domain");
  return "<pm."+messageId+"@"+domain+">";
+}
+
+export function verifySignedMtaRequest(input:Parameters<typeof verifySignedMtaEnvelope>[0]):{
+  agentId:string;nonce:string;events:MtaEvent[]
+}{
+ const envelope=verifySignedMtaEnvelope(input);
+ return {...envelope,events:parseMtaEvents(input.raw)};
 }

@@ -1,6 +1,8 @@
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { pool } from "./db.js";
-import { nonceDigest, verifySignedMtaRequest } from "./mta-security.js";
+import { nonceDigest, verifySignedMtaRequest, verifySignedMtaEnvelope } from "./mta-security.js";
+import { parseEvidenceBatch } from "./mta-evidence.js";
+import { recordMtaEvidence } from "./mta-journal.js";
 import { applySignedMtaEvents, MtaConflict } from "./mta-event-store.js";
 
 const router=Router();
@@ -55,4 +57,45 @@ router.post("/events",express.raw({type:"application/json",limit:"64kb"}),
       }finally{db.release()}
     })().catch(next);
   });
+router.post("/logs",express.raw({type:"application/json",limit:"64kb"}),
+ (req:Request,res:Response,next:NextFunction)=>{
+   void (async()=>{
+    const raw=req.body;
+    if(!Buffer.isBuffer(raw)){res.status(415).json({error:"JSON bytes required"});return}
+    let authenticated:ReturnType<typeof verifySignedMtaEnvelope>;
+    let batch:ReturnType<typeof parseEvidenceBatch>;
+    try{
+      authenticated=verifySignedMtaEnvelope({
+        raw,agentId:req.header("x-pm-mta-agent"),
+        timestamp:req.header("x-pm-mta-timestamp"),
+        nonce:req.header("x-pm-mta-nonce"),
+        signature:req.header("x-pm-mta-signature"),
+        secret,expectedAgent:agent
+      });
+    }catch{res.status(401).json({error:"Unauthorized MTA evidence"});return}
+    try{batch=parseEvidenceBatch(raw)}
+    catch{res.status(400).json({error:"Invalid sanitized evidence"});return}
+    const db=await pool.connect();
+    try{
+      await db.query("BEGIN");
+      const reserved=await db.query(`INSERT INTO mail_mta_ingest_requests(nonce_hash,agent_id,events_count)
+        VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING nonce_hash`,
+        [nonceDigest(authenticated.agentId,authenticated.nonce),authenticated.agentId,batch.entries.length]);
+      if(!reserved.rowCount){
+        await db.query("ROLLBACK");
+        res.status(409).json({error:"Replayed MTA evidence request"});return;
+      }
+      const result=await recordMtaEvidence(db,authenticated.agentId,batch);
+      await db.query("COMMIT");
+      res.status(202).json({durable:true,...result});
+    }catch(error){
+      await db.query("ROLLBACK");
+      if(error instanceof MtaConflict){
+        res.status(409).json({error:"Conflicting MTA source evidence"});return;
+      }
+      throw error;
+    }finally{db.release()}
+   })().catch(next);
+ });
+
 export default router;
