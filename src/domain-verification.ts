@@ -9,6 +9,8 @@ const challengeHost="_projectmail-verification";
 export function normalizeSenderDomain(input:string):string {
   if(typeof input!=="string" || input.length>320)throw new Error("Invalid sender domain");
   const trimmed=input.trim().toLowerCase().replace(/\.$/,"");
+  // domainToASCII can normalize away path-like text; reject non-host syntax first.
+  if(/[\\/?#:@%\s]/u.test(trimmed))throw new Error("Invalid sender domain");
   const normalized=domainToASCII(trimmed);
   if(!normalized||normalized.length>253)throw new Error("Invalid sender domain");
   const parts=normalized.split(".");
