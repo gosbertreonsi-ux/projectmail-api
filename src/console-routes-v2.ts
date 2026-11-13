@@ -12,6 +12,7 @@ import { fingerprint } from "./security.js";
 import { consolePage, consoleScript, consoleStyles } from "./console-ui.js";
 import { createRecoveryCodes, isRecoveryCode, recoveryCodeHash } from "./console-recovery.js";
 import { canInvite, canReadAudit, canViewEvents, type ConsoleRole } from "./console-roles.js";
+import { getMtaHealth, operationalWarnings } from "./mta-health.js";
 
 type Role="owner"|"admin"|"developer"|"billing"|"viewer";
 type Principal={userId:string;email:string;accountId:string;accountSlug:string;accountName:string;role:Role;sessionId:string;token:string};
@@ -520,6 +521,19 @@ router.get("/usage",async(req,res,next)=>{
  }catch(e){next(e)}
 });
 
+router.get("/operations",async(req,res,next)=>{
+ try{
+  const p=(req as ConsoleRequest).principal!;
+  // Platform-wide details are reserved for the internal ProjectMail operator;
+  // a customer account owner must NEVER see another tenant's queue health.
+  if(p.accountSlug!=="projectmail-internal" || !canReadAudit(p.role as ConsoleRole)){
+    res.status(403).json({error:"Permission denied"});return
+  }
+  const snapshot=await getMtaHealth(pool);
+  res.json({snapshot,alerts:operationalWarnings(snapshot),
+    note:"Remote MTA acceptance does not guarantee inbox placement"});
+ }catch(e){next(e)}
+});
 router.get("/summary",async(req,res,next)=>{
   try{
     const p=(req as ConsoleRequest).principal!;
