@@ -15,6 +15,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Validate unified Linux launch script
+        run: bash -n deploy/selfhost/launch.sh
+      - name: Validate self-hosted Docker Compose maintenance services
+        run: docker compose --env-file deploy/selfhost/stack.env.example -f deploy/selfhost/compose.yaml --profile maintenance config --quiet
+      - name: Build production ProjectMail container image
+        run: docker build -f deploy/selfhost/Dockerfile -t projectmail-rc:test .
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 8
