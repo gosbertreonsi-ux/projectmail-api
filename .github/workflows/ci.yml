@@ -15,3 +15,39 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: testmail
+          POSTGRES_PASSWORD: testmail
+          POSTGRES_DB: projectmail
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U testmail -d projectmail"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://testmail:testmail@127.0.0.1:5432/projectmail
+      NODE_ENV: development
+      PORT: "4018"
+      PROJECTMAIL_ENABLE_CONSOLE_AUTH: "true"
+      CONSOLE_PUBLIC_ORIGIN: http://127.0.0.1:4018
+      PROJECTMAIL_ALLOW_EXTERNAL_SENDING: "false"
+      MAIL_DRIVER: smtp
+      MAIL_FROM_EMAIL: testmail@example.org
+      MAIL_ENCRYPTION_KEY_BASE64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      CONSOLE_MFA_ENCRYPTION_KEY_BASE64: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+      OTP_PEPPER: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run test:integration
