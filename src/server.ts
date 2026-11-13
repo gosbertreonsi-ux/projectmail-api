@@ -6,6 +6,7 @@ import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issu
 import { renderTemplate, templates, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
+import { authorizeSender, SenderAuthorizationError, type AccountStatus } from "./sender-authorization.js";
 
 const app=express();
 app.disable("x-powered-by");
@@ -39,7 +40,7 @@ async function authenticate(req:AuthRequest,res:Response,next:NextFunction):Prom
     const auth=req.header("authorization")??"";
     if(!auth.startsWith("Bearer "))throw new ApiError(401,"A server-side project API key is required");
     const key=keySchema.parse(auth.slice(7));
-    const result=await pool.query(`SELECT id,slug,display_name FROM mail_projects WHERE api_key_hash=$1 AND active=true`,[keyHash(key)]);
+    const result=await pool.query(`SELECT p.id,p.slug,p.display_name FROM mail_projects p JOIN mail_accounts a ON a.id=p.account_id WHERE p.api_key_hash=$1 AND p.active=true AND a.status IN ('internal','approved')`,[keyHash(key)]);
     if(!result.rows[0])throw new ApiError(401,"Invalid project API key");
     req.project=result.rows[0] as Project;next();
   } catch(e){next(e)}
@@ -65,15 +66,35 @@ async function checkQuota(db:PoolClient,projectId:string,recipientHash:string):P
   if(Number(recipient.rows[0].used)>=10) throw new ApiError(429,"Recipient hourly mail quota reached");
 }
 async function queueMessage(db:PoolClient,args:{projectId:string;idempotencyKey:string;digest:string;email:string;template:string;subject:string;text:string;challengeId?:string}):Promise<{id:string;status:string;duplicate:boolean;challengeId:string|null}>{
+  // Authorize the project and sender before an email is queued.
+  const owner=await db.query(`SELECT p.sender_email,p.account_id,a.status FROM mail_projects p JOIN mail_accounts a ON a.id=p.account_id WHERE p.id=$1 AND p.active=true`,[args.projectId]);
+  if(!owner.rows[0])throw new ApiError(403,"Project sending disabled");
+  const accountId=owner.rows[0].account_id as string;
+  const accountStatus=owner.rows[0].status as AccountStatus;
+  const verified=accountStatus==="approved" ? await db.query(`SELECT domain FROM mail_sender_domains WHERE account_id=$1 AND status='verified'`,[accountId]) : {rows:[] as Array<{domain:string}>};
+  let fromEmail:string;
+  try {
+    fromEmail=authorizeSender({
+      accountStatus,configuredEmail:owner.rows[0].sender_email as string|null,
+      defaultInternalEmail:config.mailFromEmail,
+      verifiedDomains:verified.rows.map((row:{domain:string})=>row.domain),
+      allowExternalSending:config.allowExternalSending
+    });
+  } catch(error) {
+    if(error instanceof SenderAuthorizationError)throw new ApiError(403,"Project sender not authorized");
+    throw error;
+  }
+  const recipientHash=fingerprint(config.otpPepper,args.email);
+  const blocked=await db.query(`SELECT 1 FROM mail_suppressions WHERE account_id=$1 AND recipient_hash=$2`,[accountId,recipientHash]);
+  if(blocked.rows.length)throw new ApiError(422,"Recipient suppressed for this account");
   const previous=await db.query(`SELECT id,status,request_digest,challenge_id FROM mail_messages WHERE project_id=$1 AND idempotency_key=$2`,[args.projectId,args.idempotencyKey]);
   if(previous.rows[0]) {
     const m=previous.rows[0];if(m.request_digest!==args.digest)throw new ApiError(409,"Idempotency key reused for different content");
     return {id:m.id,status:m.status,duplicate:true,challengeId:m.challenge_id};
   }
-  const recipientHash=fingerprint(config.otpPepper,args.email);
   await checkQuota(db,args.projectId,recipientHash);
   const id=freshId();
-  const ciphertext=seal(JSON.stringify({to:args.email,subject:args.subject,text:args.text}),config.encryptionKey);
+  const ciphertext=seal(JSON.stringify({to:args.email,subject:args.subject,text:args.text,fromEmail}),config.encryptionKey);
   await db.query(`INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,encrypted_payload,challenge_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[id,args.projectId,args.idempotencyKey,args.digest,recipientHash,maskedEmail(args.email),args.template,ciphertext,args.challengeId??null]);
   return {id,status:"QUEUED",duplicate:false,challengeId:args.challengeId??null};
