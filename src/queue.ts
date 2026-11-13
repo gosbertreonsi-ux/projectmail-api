@@ -21,6 +21,7 @@ export async function processQueueBatch(): Promise<void> {
         JOIN mail_projects p ON p.id=m.project_id AND p.active=true
         JOIN mail_accounts a ON a.id=p.account_id
         WHERE m.status IN ('QUEUED','RETRY') AND m.next_attempt_at<=now()
+        AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.account_id=a.id AND s.recipient_hash=m.recipient_hash)
         AND (a.status='internal' OR (
           a.status='approved' AND $1::boolean AND EXISTS (
             SELECT 1 FROM mail_sender_domains d
