@@ -483,6 +483,43 @@ router.get("/domains",async(req,res,next)=>{
     res.json({domains:result.rows});
   }catch(e){next(e)}
 });
+router.get("/usage",async(req,res,next)=>{
+ try{
+  const p=(req as ConsoleRequest).principal!;
+  const days=Number(req.query.days??7);
+  if(![7,30].includes(days)){res.status(400).json({error:"Use 7 or 30 days"});return}
+  // Every query is scoped by current MFA session's accountId, not query input.
+  const [policy,now,daily,kinds,suppressions]=await Promise.all([
+   pool.query(`SELECT hourly_limit,daily_limit,recipient_hourly_limit,paused,updated_at
+      FROM mail_account_sending_policies WHERE account_id=$1`,[p.accountId]),
+   pool.query(`SELECT
+      count(*) FILTER(WHERE m.created_at>now()-interval '1 hour')::int AS last_hour,
+      count(*) FILTER(WHERE m.created_at>now()-interval '24 hours')::int AS last_day
+     FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
+     WHERE pr.account_id=$1`,[p.accountId]),
+   pool.query(`SELECT date_trunc('day',m.created_at AT TIME ZONE 'UTC')::date AS day,
+      count(*)::int AS count
+     FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
+     WHERE pr.account_id=$1 AND m.created_at>=now()-($2::int*interval '1 day')
+     GROUP BY 1 ORDER BY day ASC`,[p.accountId,days]),
+   pool.query(`SELECT kind,count(*)::int AS count
+     FROM mail_delivery_events WHERE account_id=$1
+       AND created_at>=now()-($2::int*interval '1 day')
+     GROUP BY kind ORDER BY count DESC`,[p.accountId,days]),
+   pool.query("SELECT count(*)::int AS count FROM mail_suppressions WHERE account_id=$1",[p.accountId])
+  ]);
+  res.json({
+   periodDays:days,
+   policy:policy.rows[0]??null,
+   volume:now.rows[0],
+   daily:daily.rows,
+   deliveryEvents:kinds.rows,
+   suppressedRecipientCount:suppressions.rows[0]?.count??0,
+   note:"Submitted is local MTA acceptance; delivered events mean reported remote acceptance, not inbox placement"
+  });
+ }catch(e){next(e)}
+});
+
 router.get("/summary",async(req,res,next)=>{
   try{
     const p=(req as ConsoleRequest).principal!;

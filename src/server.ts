@@ -7,10 +7,13 @@ import { renderTemplate, templates, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
 import consoleRoutes from "./console-routes.js";
+import mtaEventsRouter from "./mta-events-router.js";
 import { authorizeSender, SenderAuthorizationError, type AccountStatus } from "./sender-authorization.js";
 
 const app=express();
 app.disable("x-powered-by");
+// Mount raw signed MTA events before the global JSON parser, preserving exact HMAC bytes.
+app.use("/internal/mta",mtaEventsRouter);
 app.use(express.json({limit:"20kb"}));
 
 const mailSchema=z.object({
@@ -64,12 +67,12 @@ async function checkQuota(db:PoolClient,projectId:string,recipientHash:string):P
   // transaction locks the project first; this account lock prevents races
   // across multiple projects using the same customer quota.
   const owner=await db.query(`SELECT a.id,a.status,
-      p.hourly_limit,p.daily_limit,p.paused
+      p.hourly_limit,p.daily_limit,p.recipient_hourly_limit,p.paused
     FROM mail_projects project JOIN mail_accounts a ON a.id=project.account_id
     LEFT JOIN mail_account_sending_policies p ON p.account_id=a.id
     WHERE project.id=$1 FOR UPDATE OF a`,[projectId]);
   const policy=owner.rows[0] as {id:string;status:string;hourly_limit:number|null;
-    daily_limit:number|null;paused:boolean|null}|undefined;
+    daily_limit:number|null;recipient_hourly_limit:number|null;paused:boolean|null}|undefined;
   if(!policy || policy.paused!==false
       || !["internal","approved"].includes(policy.status)
       || !policy.hourly_limit || !policy.daily_limit)
@@ -84,6 +87,12 @@ async function checkQuota(db:PoolClient,projectId:string,recipientHash:string):P
     WHERE pr.account_id=$1 AND m.created_at>now()-interval '24 hours'`,[policy.id]);
   if(Number(accountDay.rows[0].used)>=policy.daily_limit)
     throw new ApiError(429,"Account daily email quota reached");
+  const sameRecipient=await db.query(`SELECT count(*)::int AS used
+    FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
+    WHERE pr.account_id=$1 AND m.recipient_hash=$2
+      AND m.created_at>now()-interval '1 hour'`,[policy.id,recipientHash]);
+  if(!policy.recipient_hourly_limit || Number(sameRecipient.rows[0].used)>=policy.recipient_hourly_limit)
+    throw new ApiError(429,"Account recipient hourly limit reached");
   const r=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '1 minute'`,[projectId]);
   if(Number(r.rows[0].used)>=config.maxPerMinute) throw new ApiError(429,"Project minute quota reached; try again later");
   const day=await db.query(`SELECT count(*)::int AS used FROM mail_messages WHERE project_id=$1 AND created_at>now()-interval '24 hours'`,[projectId]);
