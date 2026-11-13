@@ -10,8 +10,9 @@ const base="http://127.0.0.1:4018";
 const dbUrl=process.env.DATABASE_URL;
 if(!dbUrl || process.env.NODE_ENV==="production")throw Error("Integration tests require disposable nonproduction PostgreSQL");
 async function call(path:string,body?:object,cookie?:string,extra:Record<string,string>={}){
- const headers:Record<string,string>={...extra};
+ const headers:Record<string,string>={};
  if(body!==undefined){headers["Content-Type"]="application/json";headers.Origin=base}
+ Object.assign(headers,extra);
  if(cookie)headers.Cookie=cookie;
  const res=await fetch(base+path,{method:body===undefined?"GET":"POST",headers,
    body:body===undefined?undefined:JSON.stringify(body),redirect:"manual"});
