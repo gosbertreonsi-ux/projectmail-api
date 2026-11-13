@@ -6,6 +6,7 @@ import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issu
 import { renderTemplate, templates, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
+import consoleRoutes from "./console-routes.js";
 import { authorizeSender, SenderAuthorizationError, type AccountStatus } from "./sender-authorization.js";
 
 const app=express();
@@ -47,6 +48,7 @@ async function authenticate(req:AuthRequest,res:Response,next:NextFunction):Prom
 }
 app.get("/health",(_req,res)=>{res.json({ok:true,service:"ProjectMail API",version:"0.1.0"});});
 app.get("/ready",asyncHandler(async (_req,res)=>{await pool.query("SELECT 1");res.json({ready:true});}));
+app.use("/console",consoleRoutes);
 app.use("/v1",(req:AuthRequest,res,next)=>{void authenticate(req,res,next);});
 
 async function locked<T>(projectId:string,fn:(client:PoolClient)=>Promise<T>):Promise<T>{

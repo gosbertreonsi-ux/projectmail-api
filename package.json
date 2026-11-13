@@ -18,7 +18,8 @@
     "domain:verify": "tsx src/scripts/verify-domain.ts",
     "account:add": "tsx src/scripts/add-account.ts",
     "account:approve": "tsx src/scripts/approve-account.ts",
-    "sender:set": "tsx src/scripts/set-project-sender.ts"
+    "sender:set": "tsx src/scripts/set-project-sender.ts",
+    "console:user:add": "tsx src/scripts/console-user-add.ts"
   },
   "dependencies": {
     "express": "^5.2.1",
