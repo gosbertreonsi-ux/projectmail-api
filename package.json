@@ -22,7 +22,8 @@
     "console:user:add": "tsx src/scripts/console-user-add.ts",
     "test:integration": "node --import tsx --test --test-concurrency=1 tests/integration/*.test.ts",
     "feedback:import": "tsx src/scripts/import-trusted-feedback.ts",
-    "account:policy": "tsx src/scripts/account-policy.ts"
+    "account:policy": "tsx src/scripts/account-policy.ts",
+    "mta:log-bridge": "tsx src/scripts/relay-postfix-logs.ts"
   },
   "dependencies": {
     "express": "^5.2.1",
