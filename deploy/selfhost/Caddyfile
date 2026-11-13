@@ -1,4 +1,7 @@
 {$PROJECTMAIL_API_HOST} {
     encode gzip
+    # Never expose signed internal MTA endpoint through the public proxy.
+    @privateMta path /internal/*
+    respond @privateMta 404
     reverse_proxy api:4004
 }
