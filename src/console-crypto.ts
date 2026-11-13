@@ -1,9 +1,12 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
-const scrypt=promisify(scryptCallback);
 const COST=32768, BLOCK=8, PARALLEL=1, KEY_BYTES=32;
 const OPTIONS={N:COST,r:BLOCK,p:PARALLEL,maxmem:64*1024*1024};
 const VERSION="scrypt_v1";
+function derive(password:string,salt:Buffer):Promise<Buffer> {
+  return new Promise((resolve,reject)=>scryptCallback(password,salt,KEY_BYTES,OPTIONS,(error,derived)=>{
+    if(error)reject(error);else resolve(derived as Buffer);
+  }));
+}
 export const CONSOLE_SESSION_TTL_HOURS=12;
 
 export function validateConsolePassword(password:unknown):asserts password is string {
@@ -19,7 +22,7 @@ export function normalizeConsoleEmail(value:string):string {
 export async function hashConsolePassword(password:string):Promise<string> {
   validateConsolePassword(password);
   const salt=randomBytes(24);
-  const digest=await scrypt(password,salt,KEY_BYTES,OPTIONS) as Buffer;
+  const digest=await derive(password,salt);
   return [VERSION,salt.toString("base64url"),digest.toString("base64url")].join("$");
 }
 export async function verifyConsolePassword(password:unknown,stored:string):Promise<boolean> {
@@ -29,7 +32,7 @@ export async function verifyConsolePassword(password:unknown,stored:string):Prom
   const salt=Buffer.from(fields[1],"base64url");
   const expected=Buffer.from(fields[2],"base64url");
   if(salt.length!==24 || expected.length!==KEY_BYTES)return false;
-  const actual=await scrypt(password,salt,KEY_BYTES,OPTIONS) as Buffer;
+  const actual=await derive(password,salt);
   return timingSafeEqual(expected,actual);
 }
 export function newConsoleSessionToken():string {
