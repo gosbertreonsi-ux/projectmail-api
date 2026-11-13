@@ -15,7 +15,10 @@
     "project:add": "tsx src/scripts/add-project.ts",
     "project:rotate": "tsx src/scripts/rotate-project.ts",
     "domain:add": "tsx src/scripts/add-domain.ts",
-    "domain:verify": "tsx src/scripts/verify-domain.ts"
+    "domain:verify": "tsx src/scripts/verify-domain.ts",
+    "account:add": "tsx src/scripts/add-account.ts",
+    "account:approve": "tsx src/scripts/approve-account.ts",
+    "sender:set": "tsx src/scripts/set-project-sender.ts"
   },
   "dependencies": {
     "express": "^5.2.1",
