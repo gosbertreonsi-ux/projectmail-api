@@ -13,7 +13,9 @@
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.ts",
     "db:migrate": "tsx src/scripts/migrate.ts",
     "project:add": "tsx src/scripts/add-project.ts",
-    "project:rotate": "tsx src/scripts/rotate-project.ts"
+    "project:rotate": "tsx src/scripts/rotate-project.ts",
+    "domain:add": "tsx src/scripts/add-domain.ts",
+    "domain:verify": "tsx src/scripts/verify-domain.ts"
   },
   "dependencies": {
     "express": "^5.2.1",
