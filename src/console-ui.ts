@@ -44,6 +44,27 @@ export const consolePage = `<!doctype html>
     <ul id="statusList"></ul></section>
   <section class="panel"><h2>Projects</h2><ul id="projectList"></ul></section>
   <section class="panel"><h2>Sender domains</h2><ul id="domainList"></ul></section>
+  <section class="panel"><h2>Recent delivery events</h2><p>Submitted means accepted by our SMTP server, not delivered to an inbox.</p><ul id="deliveryEvents"></ul></section>
+  <section class="panel"><h2>Secure MFA recovery codes</h2>
+    <p>Use a fresh six-digit authenticator code to generate ten one-use recovery codes. Save them offline. Existing unused codes will be invalidated.</p>
+    <form id="recoveryForm"><label>Current authenticator code<input id="recoveryOtp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+      <button type="submit">Generate recovery codes</button></form>
+    <pre id="recoveryOutput" class="secret hidden"></pre>
+  </section>
+  <section class="panel" id="invitesPanel"><h2>Invite an existing ProjectMail user</h2>
+    <p>The invitee must already have an operator-provisioned, active identity. The token will appear once for private handoff.</p>
+    <form id="inviteForm">
+      <label>Invitee email<input id="inviteEmail" type="email" maxlength="254" required></label>
+      <label>Role<select id="inviteRole"><option>developer</option><option>viewer</option><option>billing</option><option>admin</option><option>owner</option></select></label>
+      <button type="submit">Create invitation</button>
+    </form>
+    <pre id="invitationOutput" class="secret hidden"></pre>
+  </section>
+  <section class="panel"><h2>Accept an invitation</h2>
+    <form id="acceptInviteForm"><label>Invitation token<input id="acceptToken" type="password" autocomplete="off" required></label>
+    <button type="submit">Accept invitation</button></form>
+  </section>
+  <section class="panel" id="auditPanel"><h2>Account audit history</h2><ul id="auditList"></ul></section>
   <p class="footer">Read-only preview · Billing, key management and external sending require additional release safeguards.</p>
 </section>
 <p role="status" id="status"></p>
@@ -62,7 +83,7 @@ button:hover{filter:brightness(.92)}.subtle{background:#334155;color:#fff}.dashH
 .metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}.metrics strong{display:block;font-size:2rem}.metrics small,.eyebrow,.footer{color:#9fb0c5}
 ul{padding-left:20px}li{padding:7px 0;border-bottom:1px solid #2d3a4f}li:last-child{border-bottom:0}
 .secret{background:#0f1c2d;overflow-wrap:anywhere;padding:14px;border-radius:7px;font-family:monospace;color:#d8f0ff}
-#totpUri{overflow-wrap:anywhere;font-size:12px}.footer{font-size:13px}@media(max-width:640px){.metrics{grid-template-columns:1fr}.top small{display:none}.dashHead{align-items:start}}`;
+#totpUri{overflow-wrap:anywhere;font-size:12px}.footer{font-size:13px}.secret{white-space:pre-wrap;word-break:break-all}select{display:block;width:100%;margin-top:6px;padding:11px;border-radius:8px;border:1px solid #64748b;background:#0e121b;color:#fff;font:inherit}@media(max-width:640px){.metrics{grid-template-columns:1fr}.top small{display:none}.dashHead{align-items:start}}`;
 export const consoleScript = `"use strict";
 const node=id=>document.getElementById(id);
 const show=(id,visible)=>node(id).classList.toggle("hidden",!visible);
@@ -85,9 +106,18 @@ function row(list,text){
  item.textContent=text;
  list.appendChild(item);
 }
+
+async function csrf(){return (await request("/auth/csrf")).csrfToken}
+async function authenticatedPost(path,data){
+ return request(path,data,{"X-ProjectMail-CSRF":await csrf()});
+}
+function oneTimeText(element,text){
+ element.textContent=text;
+ element.classList.remove("hidden");
+}
 async function dashboard(){
- const [user,projects,domains,activity]=await Promise.all([
-   request("/me"),request("/projects"),request("/domains"),request("/summary")
+ const [user,projects,domains,activity,events]=await Promise.all([
+   request("/me"),request("/projects"),request("/domains"),request("/summary"),request("/events")
  ]);
  node("accountTitle").textContent=user.account.name;
  node("userInfo").textContent=user.user.email+" · "+user.user.role;
@@ -100,6 +130,18 @@ async function dashboard(){
    row(node("projectList"),p.display_name+" ("+p.slug+") · "+(p.active?"Active":"Disabled"));
  for(const d of domains.domains)row(node("domainList"),d.domain+" · "+d.status);
  for(const s of activity.statuses)row(node("statusList"),s.status+": "+s.count);
+ node("deliveryEvents").replaceChildren();
+ for(const e of events.events)row(node("deliveryEvents"),e.kind+" · "+new Date(e.created_at).toLocaleString()+" · "+e.message_id);
+ if(!events.events.length)row(node("deliveryEvents"),"No events yet");
+ const isAdmin=["owner","admin"].includes(user.user.role);
+ show("invitesPanel",isAdmin);show("auditPanel",isAdmin);
+ node("inviteRole").querySelectorAll("option").forEach(opt=>{opt.disabled=user.user.role!=="owner" && ["owner","admin"].includes(opt.value)});
+ if(isAdmin){
+  const audit=await request("/audit");
+  node("auditList").replaceChildren();
+  for(const e of audit.auditEvents)row(node("auditList"),e.action+" · "+new Date(e.created_at).toLocaleString());
+  if(!audit.auditEvents.length)row(node("auditList"),"No audit events yet");
+ }
  if(!projects.projects.length)row(node("projectList"),"No projects provisioned");
  if(!domains.domains.length)row(node("domainList"),"No sender domains provisioned");
  show("loginView",false);show("mfaView",false);show("dashboard",true);
@@ -138,6 +180,31 @@ node("mfaForm").addEventListener("submit",async e=>{
    node("otp").value="";node("totpSecret").textContent="";node("totpUri").textContent="";
    loginChallenge=null;await dashboard();
  }catch(err){status(err.message);}
+});
+node("recoveryForm").addEventListener("submit",async e=>{
+ e.preventDefault();status("Generating recovery codes...");
+ try{
+  const result=await authenticatedPost("/auth/recovery-codes",{totpCode:node("recoveryOtp").value});
+  oneTimeText(node("recoveryOutput"),result.codes.join("\n"));
+  node("recoveryOtp").value="";
+  status("Save the displayed codes offline. They will not be shown again.");
+ }catch(err){status(err.message)}
+});
+node("inviteForm").addEventListener("submit",async e=>{
+ e.preventDefault();status("Creating invitation...");
+ try{
+  const result=await authenticatedPost("/invitations",{email:node("inviteEmail").value,role:node("inviteRole").value});
+  oneTimeText(node("invitationOutput"),result.invitationToken);
+  status("Send the invitation token through a verified private channel.");
+ }catch(err){status(err.message)}
+});
+node("acceptInviteForm").addEventListener("submit",async e=>{
+ e.preventDefault();status("Accepting invitation...");
+ try{
+  const result=await authenticatedPost("/invitations/accept",{token:node("acceptToken").value});
+  node("acceptToken").value="";
+  status(result.notice);
+ }catch(err){status(err.message)}
 });
 node("restart").addEventListener("click",reset);
 node("logout").addEventListener("click",async()=>{
