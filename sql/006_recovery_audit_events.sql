@@ -33,4 +33,39 @@ ALTER TABLE mail_delivery_events
  ADD COLUMN IF NOT EXISTS provider_event_key text;
 CREATE UNIQUE INDEX IF NOT EXISTS mail_delivery_events_provider_event_key_idx
  ON mail_delivery_events(provider_event_key) WHERE provider_event_key IS NOT NULL;
+-- Journal queue state transitions atomically with the message status.
+-- 'submitted' means transport accepted the email; NOT recipient inbox delivery.
+CREATE OR REPLACE FUNCTION projectmail_log_queue_transition() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE event_kind text;
+DECLARE owner_id uuid;
+BEGIN
+  IF TG_OP='UPDATE' AND NEW.status=OLD.status THEN RETURN NEW; END IF;
+  event_kind:=CASE NEW.status
+    WHEN 'QUEUED' THEN 'queued'
+    WHEN 'RETRY' THEN 'deferred'
+    WHEN 'ACCEPTED' THEN 'submitted'
+    WHEN 'UNKNOWN' THEN 'unknown'
+    WHEN 'FAILED' THEN 'unknown'
+    ELSE NULL END;
+  IF event_kind IS NULL THEN RETURN NEW; END IF;
+  SELECT p.account_id INTO owner_id FROM mail_projects p WHERE p.id=NEW.project_id;
+  IF owner_id IS NOT NULL THEN
+    INSERT INTO mail_delivery_events(account_id,message_id,kind,source)
+    VALUES(owner_id,NEW.id,event_kind,'projectmail_queue');
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+DO $do$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_trigger
+   WHERE tgname='projectmail_queue_status_events'
+     AND tgrelid='mail_messages'::regclass) THEN
+   CREATE TRIGGER projectmail_queue_status_events
+   AFTER INSERT OR UPDATE OF status ON mail_messages
+   FOR EACH ROW EXECUTE FUNCTION projectmail_log_queue_transition();
+ END IF;
+END
+$do$;
 COMMIT;
