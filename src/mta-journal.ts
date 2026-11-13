@@ -10,18 +10,18 @@ export async function recordMtaEvidence(
  let inserted=0,duplicates=0;
  for(const item of batch.entries){
   const digest=createHash("sha256").update(JSON.stringify(item)).digest("hex");
-  const result=await db.query(§INSERT INTO mail_mta_evidence
+  const result=await db.query(`INSERT INTO mail_mta_evidence
     (agent_id,source_id,source_seq,queue_id,entry_hash,entry_kind,
      smtp_message_id,smtp_result,diagnostic_code)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-    ON CONFLICT(agent_id,source_id,source_seq) DO NOTHING RETURNING id§,
+    ON CONFLICT(agent_id,source_id,source_seq) DO NOTHING RETURNING id`,
     [agentId,batch.sourceId,item.sequence,item.queueId,digest,item.kind,
      item.kind==="cleanup"?item.smtpMessageId:null,
      item.kind==="remote"?item.result:null,
      item.kind==="remote"?(item.diagnosticCode??null):null]);
   if(result.rowCount){inserted++;continue}
-  const prior=await db.query(§SELECT entry_hash FROM mail_mta_evidence
-    WHERE agent_id=$1 AND source_id=$2 AND source_seq=$3§,
+  const prior=await db.query(`SELECT entry_hash FROM mail_mta_evidence
+    WHERE agent_id=$1 AND source_id=$2 AND source_seq=$3`,
     [agentId,batch.sourceId,item.sequence]);
   if(!prior.rows[0]||prior.rows[0].entry_hash!==digest)
     throw new MtaConflict("Conflicting source sequence evidence");
@@ -46,27 +46,27 @@ export async function processMtaEvidenceBatch(max=20):Promise<{processed:number;
   const db=await pool.connect();
   try{
    await db.query("BEGIN");
-   const found=await db.query(§SELECT * FROM mail_mta_evidence
+   const found=await db.query(`SELECT * FROM mail_mta_evidence
      WHERE processed_at IS NULL AND needs_review=false AND retry_at<=now()
-     ORDER BY id ASC FOR UPDATE SKIP LOCKED LIMIT 1§);
+     ORDER BY id ASC FOR UPDATE SKIP LOCKED LIMIT 1`);
    const row=found.rows[0] as EvidenceRow|undefined;
    if(!row){await db.query("COMMIT");break}
    const seq=Number(row.source_seq);
    if(row.entry_kind==="cleanup"){
     if(!row.smtp_message_id)throw Error("Missing validated cleanup ID");
     validateMessageId(row.smtp_message_id);
-    await db.query(§INSERT INTO mail_mta_queue_links
+    await db.query(`INSERT INTO mail_mta_queue_links
        (agent_id,source_id,queue_id,source_seq,smtp_message_id)
        VALUES($1,$2,$3,$4,$5)
        ON CONFLICT(agent_id,source_id,queue_id) DO UPDATE SET
          source_seq=EXCLUDED.source_seq,smtp_message_id=EXCLUDED.smtp_message_id,
          updated_at=now()
-       WHERE mail_mta_queue_links.source_seq < EXCLUDED.source_seq§,
+       WHERE mail_mta_queue_links.source_seq < EXCLUDED.source_seq`,
       [row.agent_id,row.source_id,row.queue_id,row.source_seq,row.smtp_message_id]);
    }else{
-    const link=await db.query(§SELECT source_seq,smtp_message_id,updated_at
+    const link=await db.query(`SELECT source_seq,smtp_message_id,updated_at
        FROM mail_mta_queue_links
-       WHERE agent_id=$1 AND source_id=$2 AND queue_id=$3§,
+       WHERE agent_id=$1 AND source_id=$2 AND queue_id=$3`,
        [row.agent_id,row.source_id,row.queue_id]);
     const l=link.rows[0] as {source_seq:string;smtp_message_id:string;updated_at:Date}|undefined;
     let problem:string|null=null;
@@ -88,16 +88,16 @@ export async function processMtaEvidenceBatch(max=20):Promise<{processed:number;
     if(problem){
       const attempts=row.attempts+1;
       const delay=Math.min(900,10*2**Math.min(attempts,6));
-      await db.query(§UPDATE mail_mta_evidence
+      await db.query(`UPDATE mail_mta_evidence
         SET attempts=$2,retry_at=now()+($3::int*interval '1 second'),
-          needs_review=$4,last_error_code=$5 WHERE id=$1§,
+          needs_review=$4,last_error_code=$5 WHERE id=$1`,
         [row.id,attempts,delay,attempts>=MAX_ATTEMPTS,problem]);
       await db.query("COMMIT");
       held++;continue;
     }
    }
-   await db.query(§UPDATE mail_mta_evidence SET processed_at=now(),last_error_code=NULL
-     WHERE id=$1§,[row.id]);
+   await db.query(`UPDATE mail_mta_evidence SET processed_at=now(),last_error_code=NULL
+     WHERE id=$1`,[row.id]);
    await db.query("COMMIT");processed++;
   }catch(e){
    await db.query("ROLLBACK");throw e;
