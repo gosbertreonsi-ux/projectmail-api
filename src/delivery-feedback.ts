@@ -29,16 +29,24 @@ export async function applyTrustedFeedback(db:PoolClient,events:TrustedFeedbackE
   for(const event of events){
     const r=await db.query(`SELECT m.id,m.recipient_hash,p.account_id
       FROM mail_messages m JOIN mail_projects p ON p.id=m.project_id
-      WHERE m.id=$1 FOR UPDATE OF m`,[event.messageId]);
+      WHERE m.id=$1 AND m.status IN ('ACCEPTED','UNKNOWN') FOR UPDATE OF m`,[event.messageId]);
     if(!r.rows[0])throw new Error("Unknown ProjectMail message ID; abort trusted feedback import");
     const {id,recipient_hash,account_id}=r.rows[0] as {
       id:string;recipient_hash:string;account_id:string|null};
     if(!account_id)throw new Error("Message owner not found; abort feedback import");
+    const digest=feedbackEventKey(event.eventId);
+    const prior=await db.query(`SELECT message_id,kind
+      FROM mail_delivery_events WHERE provider_event_key=$1`,[digest]);
+    if(prior.rows.length){
+      if(prior.rows[0].message_id!==id || prior.rows[0].kind!==event.kind)
+        throw new Error("MTA event key reused for another message or status");
+      duplicates++;continue;
+    }
     const persisted=await db.query(`INSERT INTO mail_delivery_events
       (account_id,message_id,kind,diagnostic_code,source,provider_event_key)
       VALUES($1,$2,$3,$4,'trusted_mta_manual',$5)
       ON CONFLICT (provider_event_key) DO NOTHING RETURNING id`,
-      [account_id,id,event.kind,event.diagnosticCode??null,feedbackEventKey(event.eventId)]);
+      [account_id,id,event.kind,event.diagnosticCode??null,digest]);
     if(!persisted.rowCount){duplicates++;continue}
     inserted++;
     if(event.kind==="hard_bounce"||event.kind==="complaint"){
