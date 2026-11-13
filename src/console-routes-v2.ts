@@ -166,6 +166,7 @@ router.post("/auth/mfa/verify",sameOrigin,async(req,res,next)=>{
     if(!parsed.success){res.status(400).json({error:"Invalid request"});return}
     const client=await pool.connect();
     let token:string|null=null;
+    let verifiedEmail:string|null=null;
     try{
       await client.query("BEGIN");
       const lookup=await client.query(`SELECT c.user_id,c.account_id,u.email,u.is_active,
@@ -178,7 +179,9 @@ router.post("/auth/mfa/verify",sameOrigin,async(req,res,next)=>{
         WHERE c.token_hash=$1 AND c.expires_at>now() AND c.consumed_at IS NULL
           AND c.attempts<5 FOR UPDATE OF c,u`,[challengeHash(parsed.data.challenge)]);
       const grant=lookup.rows[0] as (Challenge & {status:string;member_id:string|null})|undefined;
-      if(grant && grant.is_active && grant.member_id && ["internal","approved"].includes(grant.status)){
+      // Throttle across ALL login challenges for this user, not just this challenge.
+      const mfaAllowed=grant ? await reserveLoginAttempt("mfa:"+grant.email) : false;
+      if(grant && grant.is_active && grant.member_id && ["internal","approved"].includes(grant.status) && mfaAllowed){
         await client.query("UPDATE mail_console_login_challenges SET attempts=attempts+1 WHERE token_hash=$1",
           [challengeHash(parsed.data.challenge)]);
         const pendingOk=grant.totp_pending_ciphertext&&grant.totp_pending_expires_at
@@ -195,6 +198,7 @@ router.post("/auth/mfa/verify",sameOrigin,async(req,res,next)=>{
             await client.query("UPDATE mail_console_login_challenges SET consumed_at=now() WHERE token_hash=$1",
               [challengeHash(parsed.data.challenge)]);
             token=newConsoleSessionToken();
+            verifiedEmail=grant.email;
             await client.query(`INSERT INTO mail_console_sessions
               (token_hash,user_id,account_id,expires_at,mfa_verified_at)
               VALUES($1,$2,$3,now()+($4::integer * interval '1 hour'),now())`,
@@ -206,6 +210,7 @@ router.post("/auth/mfa/verify",sameOrigin,async(req,res,next)=>{
     }catch(e){await client.query("ROLLBACK");throw e}
     finally{client.release()}
     if(!token){deny(res);return}
+    if(verifiedEmail)await clearLoginAttempt("mfa:"+verifiedEmail);
     setSessionCookie(res,token);
     res.json({authenticated:true,expiresInSeconds:CONSOLE_SESSION_TTL_HOURS*3600});
   }catch(e){next(e)}
