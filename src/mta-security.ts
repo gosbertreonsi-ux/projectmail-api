@@ -31,7 +31,7 @@ export function mtaSignature(secret:string,timestamp:string,nonce:string,raw:Buf
 export function verifySignedMtaEnvelope(input:{
  raw:Buffer; agentId:unknown; timestamp:unknown; nonce:unknown; signature:unknown;
  secret:string; expectedAgent:string; nowMs?:number;
-}):{agentId:string;nonce:string;events:MtaEvent[]}{
+}):{agentId:string;nonce:string}{
  const {raw,secret,expectedAgent}=input;
  if(typeof input.agentId!=="string"||input.agentId!==expectedAgent
    || !/^[A-Za-z0-9_-]{3,40}$/.test(input.agentId))throw Error("Invalid MTA credentials");
