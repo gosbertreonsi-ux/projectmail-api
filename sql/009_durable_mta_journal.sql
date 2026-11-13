@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS mail_mta_evidence (
   source_id text NOT NULL,
   source_seq bigint NOT NULL CHECK(source_seq >= 0),
   queue_id text NOT NULL,
+  entry_hash char(64) NOT NULL,
   entry_kind text NOT NULL CHECK(entry_kind IN ('cleanup','remote')),
   smtp_message_id text,
   smtp_result text CHECK(smtp_result IN ('sent','deferred','bounced')),
