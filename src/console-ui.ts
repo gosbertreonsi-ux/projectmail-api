@@ -1,0 +1,151 @@
+export const consolePage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ProjectMail — Customer Console</title>
+<link rel="stylesheet" href="/console/app.css">
+<script src="/console/app.js" defer></script>
+</head>
+<body>
+<header class="top"><span class="mark">✉</span><strong>ProjectMail</strong><small>Private customer console</small></header>
+<main>
+<section id="loginView" class="panel">
+  <h1>Sign in</h1>
+  <p>Approved customer accounts only. A verification code from your authenticator is required.</p>
+  <form id="loginForm">
+    <label>Email<input id="email" type="email" autocomplete="username" required maxlength="254"></label>
+    <label>Account slug<input id="accountSlug" required maxlength="40" pattern="[a-z][a-z0-9-]*"></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Continue with password</button>
+  </form>
+</section>
+<section id="mfaView" class="panel hidden">
+  <h1>Authenticator verification</h1>
+  <div id="enrollView" class="hidden">
+    <p>Set up your authenticator using this private secret. Keep it secure; it will not be displayed again.</p>
+    <p class="secret" id="totpSecret"></p>
+    <p id="totpUri"></p>
+  </div>
+  <form id="mfaForm">
+    <label>Six-digit code<input id="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit">Verify and sign in</button>
+  </form>
+  <p>Codes refresh every 30 seconds. Login challenges expire after five minutes.</p>
+  <button id="restart" class="subtle" type="button">Restart login</button>
+</section>
+<section id="dashboard" class="hidden">
+  <div class="dashHead"><div><p class="eyebrow">Authenticated</p><h1 id="accountTitle"></h1><p id="userInfo"></p></div>
+    <button id="logout" class="subtle">Sign out</button></div>
+  <div class="metrics"><div class="panel"><small>Projects</small><strong id="projectCount">—</strong></div>
+    <div class="panel"><small>Verified sender domains</small><strong id="domainCount">—</strong></div></div>
+  <section class="panel"><h2>Sending activity</h2><p>Message accepted by our server does not guarantee inbox delivery.</p>
+    <ul id="statusList"></ul></section>
+  <section class="panel"><h2>Projects</h2><ul id="projectList"></ul></section>
+  <section class="panel"><h2>Sender domains</h2><ul id="domainList"></ul></section>
+  <p class="footer">Read-only preview · Billing, key management and external sending require additional release safeguards.</p>
+</section>
+<p role="status" id="status"></p>
+</main>
+</body>
+</html>`;
+export const consoleStyles = `:root{color-scheme:dark;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#0e121b;color:#f1f5f9} .top{display:flex;gap:12px;align-items:center;border-bottom:1px solid #334155;padding:17px max(20px,calc((100% - 1024px)/2))}
+.top small{margin-left:auto;color:#94a3b8}.mark{border-radius:9px;background:#334155;padding:4px 10px}
+main{max-width:1024px;margin:40px auto;padding:0 20px}.panel{border:1px solid #334155;border-radius:14px;padding:24px;margin:0 0 20px;background:#18202e}
+#loginView,#mfaView{max-width:480px;margin:0 auto 20px}h1{font-size:1.8rem;margin:0 0 12px}h2{font-size:1.1rem;margin:0 0 8px}
+p{color:#bac7d8}.hidden{display:none!important}label{display:block;margin:18px 0;font-weight:600}
+input{display:block;width:100%;margin-top:6px;padding:11px;border-radius:8px;border:1px solid #64748b;background:#0e121b;color:#fff;font:inherit}
+button{padding:10px 15px;border-radius:9px;border:0;font:inherit;font-weight:700;cursor:pointer;background:#c2e4ff;color:#0b2333}
+button:hover{filter:brightness(.92)}.subtle{background:#334155;color:#fff}.dashHead{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}.metrics strong{display:block;font-size:2rem}.metrics small,.eyebrow,.footer{color:#9fb0c5}
+ul{padding-left:20px}li{padding:7px 0;border-bottom:1px solid #2d3a4f}li:last-child{border-bottom:0}
+.secret{background:#0f1c2d;overflow-wrap:anywhere;padding:14px;border-radius:7px;font-family:monospace;color:#d8f0ff}
+#totpUri{overflow-wrap:anywhere;font-size:12px}.footer{font-size:13px}@media(max-width:640px){.metrics{grid-template-columns:1fr}.top small{display:none}.dashHead{align-items:start}}`;
+export const consoleScript = `"use strict";
+const node=id=>document.getElementById(id);
+const show=(id,visible)=>node(id).classList.toggle("hidden",!visible);
+const status=message=>{node("status").textContent=message;};
+let loginChallenge=null;
+async function request(path,body,headers={}){
+ const init={method:body===undefined?"GET":"POST",credentials:"same-origin",
+   headers:{"Content-Type":"application/json",...headers}};
+ if(body!==undefined)init.body=JSON.stringify(body);
+ const response=await fetch("/console"+path,init);
+ let data={};
+ if(response.status!==204){
+   try{data=await response.json()}catch{data={error:"Invalid response"}}
+ }
+ if(!response.ok)throw Error(data.error||"Request failed");
+ return data;
+}
+function row(list,text){
+ const item=document.createElement("li");
+ item.textContent=text;
+ list.appendChild(item);
+}
+async function dashboard(){
+ const [user,projects,domains,activity]=await Promise.all([
+   request("/me"),request("/projects"),request("/domains"),request("/summary")
+ ]);
+ node("accountTitle").textContent=user.account.name;
+ node("userInfo").textContent=user.user.email+" · "+user.user.role;
+ node("projectCount").textContent=String(projects.projects.length);
+ node("domainCount").textContent=String(domains.domains.filter(d=>d.status==="verified").length);
+ node("projectList").replaceChildren();
+ node("domainList").replaceChildren();
+ node("statusList").replaceChildren();
+ for(const p of projects.projects)
+   row(node("projectList"),p.display_name+" ("+p.slug+") · "+(p.active?"Active":"Disabled"));
+ for(const d of domains.domains)row(node("domainList"),d.domain+" · "+d.status);
+ for(const s of activity.statuses)row(node("statusList"),s.status+": "+s.count);
+ if(!projects.projects.length)row(node("projectList"),"No projects provisioned");
+ if(!domains.domains.length)row(node("domainList"),"No sender domains provisioned");
+ show("loginView",false);show("mfaView",false);show("dashboard",true);
+ status("");
+}
+function reset(){
+ loginChallenge=null;node("password").value="";node("otp").value="";
+ show("dashboard",false);show("mfaView",false);show("enrollView",false);
+ show("loginView",true);status("");
+}
+node("loginForm").addEventListener("submit",async e=>{
+ e.preventDefault();status("Checking credentials...");
+ try{
+   const data=await request("/auth/login",{
+     email:node("email").value,accountSlug:node("accountSlug").value,
+     password:node("password").value
+   });
+   node("password").value="";
+   loginChallenge=data.challenge;
+   show("loginView",false);show("mfaView",true);
+   if(data.enrollmentRequired){
+     const enrolled=await request("/auth/mfa/enroll",{challenge:loginChallenge});
+     node("totpSecret").textContent=enrolled.secret;
+     node("totpUri").textContent=enrolled.uri;
+     show("enrollView",true);
+   } else {
+     show("enrollView",false);
+   }
+   status("Enter a six-digit authenticator code.");
+ }catch(err){status(err.message);}
+});
+node("mfaForm").addEventListener("submit",async e=>{
+ e.preventDefault();status("Verifying authenticator...");
+ try{
+   await request("/auth/mfa/verify",{challenge:loginChallenge,code:node("otp").value});
+   node("otp").value="";node("totpSecret").textContent="";node("totpUri").textContent="";
+   loginChallenge=null;await dashboard();
+ }catch(err){status(err.message);}
+});
+node("restart").addEventListener("click",reset);
+node("logout").addEventListener("click",async()=>{
+ try{
+   const {csrfToken}=await request("/auth/csrf");
+   await request("/auth/logout",{},{"X-ProjectMail-CSRF":csrfToken});
+   reset();
+ }catch(err){status(err.message);}
+});
+dashboard().catch(()=>reset());
+`;
