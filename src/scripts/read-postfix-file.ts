@@ -14,8 +14,8 @@ import { mtaSignature } from "../mta-security.js";
 
 if(process.env.PROJECTMAIL_DURABLE_LOG_READER_ENABLED!=="true")
  throw Error("Durable log reader is disabled by default");
-const input=process.env.PROJECTMAIL_MTA_LOG_FILE;
-const checkpointFile=process.env.PROJECTMAIL_MTA_CHECKPOINT_FILE;
+const input=process.env.PROJECTMAIL_MTA_LOG_FILE??"";
+const checkpointFile=process.env.PROJECTMAIL_MTA_CHECKPOINT_FILE??"";
 const agent=process.env.PROJECTMAIL_MTA_AGENT_ID||"";
 const secret=process.env.PROJECTMAIL_MTA_SHARED_SECRET||"";
 const target=new URL(process.env.PROJECTMAIL_MTA_INGEST_URL||"");
