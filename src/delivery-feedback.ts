@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { PoolClient } from "pg";
+import type { Client } from "pg";
 
 const eventSchema=z.object({
   eventId:z.string().min(8).max(128).regex(/^[A-Za-z0-9_.:@-]+$/),
@@ -24,7 +24,7 @@ export function feedbackEventKey(eventId:string):string{
  * artifact has been converted to a structured event. Never expose to the public.
  * No recipient/sender addresses or plaintext message bodies are accepted.
  */
-export async function applyTrustedFeedback(db:PoolClient,events:TrustedFeedbackEvent[]){
+export async function applyTrustedFeedback(db:Client,events:TrustedFeedbackEvent[]){
   let inserted=0,duplicates=0;
   for(const event of events){
     const r=await db.query(`SELECT m.id,m.recipient_hash,p.account_id
