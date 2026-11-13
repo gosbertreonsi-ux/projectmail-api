@@ -9,7 +9,10 @@ const ID=z.string().max(254).regex(/^<pm\.([0-9a-f-]{36})@[a-z0-9.-]+>$/);
 const SEQ=z.number().int().min(0).safe();
 const cleanup=z.object({
  sequence:SEQ,kind:z.literal("cleanup"),queueId:QUEUE,smtpMessageId:ID
-}).strict();
+}).strict().superRefine((value,ctx)=>{
+ try{validateMessageId(value.smtpMessageId)}
+ catch{ctx.addIssue({code:"custom",message:"Invalid ProjectMail cleanup Message-ID"})}
+});
 const remote=z.object({
  sequence:SEQ,kind:z.literal("remote"),queueId:QUEUE,
  result:z.enum(["sent","deferred","bounced"]),
