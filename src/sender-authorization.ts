@@ -4,8 +4,10 @@ import { normalizeSenderDomain } from "./domain-verification.js";
 export type AccountStatus = "internal" | "pending_review" | "approved" | "suspended";
 
 export class SenderAuthorizationError extends Error {
-  constructor(public readonly reason: "account_blocked" | "external_disabled" | "sender_missing" | "domain_not_verified") {
+  readonly reason: "account_blocked" | "external_disabled" | "sender_missing" | "domain_not_verified";
+  constructor(reason: "account_blocked" | "external_disabled" | "sender_missing" | "domain_not_verified") {
     super("Sender is not authorized");
+    this.reason = reason;
   }
 }
 
