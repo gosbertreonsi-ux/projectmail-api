@@ -15,6 +15,21 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Validate unified Linux launch script
+        run: bash -n deploy/selfhost/launch.sh
+      - name: Validate self-hosted Docker Compose maintenance services
+        run: docker compose --env-file deploy/selfhost/stack.env.example -f deploy/selfhost/compose.yaml --profile maintenance config --quiet
+      - name: Build production ProjectMail container image
+        run: docker build -f deploy/selfhost/Dockerfile -t projectmail-rc:test .
+      - name: Package tested unified launch candidate
+        run: git archive --format=zip --output=ProjectMail-Unified-Launch-Candidate.zip HEAD
+      - name: Publish combined ZIP in GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectMail-Unified-Launch-Candidate
+          path: ProjectMail-Unified-Launch-Candidate.zip
+          retention-days: 14
+
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 8
