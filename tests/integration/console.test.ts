@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import pg from "pg";
 import { hashConsolePassword } from "../../src/console-crypto.ts";
 import { totpCode } from "../../src/console-mfa.ts";
+import { fingerprint, codeHash, requestHash } from "../../src/security.ts";
 
 const base="http://127.0.0.1:4018";
 const dbUrl=process.env.DATABASE_URL;
@@ -24,7 +25,7 @@ async function launchServer(){
  const child=spawn(process.execPath,["--import","tsx","src/server.ts"],{
    cwd:process.cwd(),env:{...process.env,PORT:"4018",
      PROJECTMAIL_ENABLE_CONSOLE_AUTH:"true",
-     CONSOLE_PUBLIC_ORIGIN:base,NODE_ENV:"development"},
+     CONSOLE_PUBLIC_ORIGIN:base,NODE_ENV:"development",SMTP_HOST:"127.0.0.1",SMTP_PORT:"9"},
    stdio:["ignore","pipe","pipe"]
  });
  let log="";
@@ -126,6 +127,41 @@ test("full console MFA/cookie/tenant isolation on disposable PostgreSQL",async t
  const api=await call("/v1/messages?status=FAILED",undefined,undefined,{Authorization:"Bearer "+apiKey});
  assert.equal(api.res.status,200);assert.deepEqual(api.data.messages.map((m:any)=>m.id),[internalMessage]);
  assert.equal((await call("/v1/messages?projectId="+externalProjectId,undefined,undefined,{Authorization:"Bearer "+apiKey})).res.status,400);
+ const auth={Authorization:"Bearer "+apiKey};
+ const invalidAuth=await call("/v1/project",undefined,undefined,{Authorization:"Bearer short"});
+ assert.equal(invalidAuth.res.status,401);assert.match(invalidAuth.res.headers.get("www-authenticate")||"",/Bearer/);
+ const invalidTemplate=await call("/v1/messages",{to:email,template:"welcome",data:{}},undefined,{...auth,"Idempotency-Key":"bad-template-"+suffix});
+ assert.equal(invalidTemplate.res.status,400);
+ const malformed=await fetch(base+"/v1/messages",{method:"POST",headers:{...auth,"Content-Type":"application/json"},body:"{"});
+ assert.equal(malformed.status,400);
+ const large=await fetch(base+"/v1/messages",{method:"POST",headers:{...auth,"Content-Type":"application/json"},body:JSON.stringify({x:"x".repeat(21000)})});
+ assert.equal(large.status,413);
+ const otpEmail="otp-"+suffix+"@example.org",purpose="email_verification",challengeId=randomUUID(),otp="12345678";
+ const pepper=process.env.OTP_PEPPER!,emailHash=fingerprint(pepper,otpEmail);
+ await client.query("INSERT INTO mail_otp_challenges(id,project_id,email_hash,purpose,code_hash,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '4 minutes')",[challengeId,internalProjectId,emailHash,purpose,codeHash(pepper,challengeId,emailHash,purpose,otp)]);
+ const msgId=randomUUID(),idem="otp-fixture-"+suffix,appName="Test";
+ await client.query("INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,status,challenge_id) VALUES($1,$2,$3,$4,$5,'o***@example.org','otp_code','ACCEPTED',$6)",[msgId,internalProjectId,idem,requestHash(pepper,{email:otpEmail,purpose,appName}),emailHash,challengeId]);
+ const retry=await call("/v1/otp/issue",{email:otpEmail,purpose,appName},undefined,{...auth,"Idempotency-Key":idem});
+ assert.equal(retry.res.status,202);assert.equal(retry.data.duplicate,true);assert.equal(retry.data.status,"ACCEPTED");
+ assert.ok(retry.data.expiresInSeconds>0&&retry.data.expiresInSeconds<=240);
+ const wrongOtp=await call("/v1/otp/verify",{challengeId,email:otpEmail,purpose,code:"00000000"},undefined,auth);
+ assert.equal(wrongOtp.res.status,400);assert.equal(wrongOtp.data.verified,false);
+ const validOtp=await call("/v1/otp/verify",{challengeId,email:otpEmail,purpose,code:otp},undefined,auth);
+ assert.equal(validOtp.res.status,200);assert.equal(validOtp.data.verified,true);
+ const replayOtp=await call("/v1/otp/verify",{challengeId,email:otpEmail,purpose,code:otp},undefined,auth);
+ assert.equal(replayOtp.res.status,400);assert.equal(replayOtp.data.verified,false);
+ const consumedRetry=await call("/v1/otp/issue",{email:otpEmail,purpose,appName},undefined,{...auth,"Idempotency-Key":idem});
+ assert.equal(consumedRetry.data.expiresInSeconds,0);
+ const expiredMessage=randomUUID(),expiredChallenge=randomUUID();
+ await client.query("INSERT INTO mail_otp_challenges(id,project_id,email_hash,purpose,code_hash,expires_at) VALUES($1,$2,$3,$4,$5,now()-interval '1 minute')",[expiredChallenge,internalProjectId,emailHash,purpose,"a".repeat(64)]);
+ await client.query("INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,status,challenge_id,encrypted_payload) VALUES($1,$2,$3,$4,$5,'o***@example.org','otp_code','QUEUED',$6,'must-be-deleted')",[expiredMessage,internalProjectId,expiredMessage,"a".repeat(64),emailHash,expiredChallenge]);
+ let recovered:any;
+ for(let i=0;i<40;i++){
+  recovered=(await client.query("SELECT status,attempts,encrypted_payload FROM mail_messages WHERE id=$1",[expiredMessage])).rows[0];
+  if(recovered.status==="FAILED")break;
+  await new Promise(resolve=>setTimeout(resolve,100));
+ }
+ assert.deepEqual(recovered,{status:"FAILED",attempts:0,encrypted_payload:null});
  const badLogout=await call("/console/auth/logout",{},cookie);
  assert.equal(badLogout.res.status,403);
  const csrf=await call("/console/auth/csrf",undefined,cookie);
