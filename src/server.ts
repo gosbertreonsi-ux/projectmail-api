@@ -3,6 +3,7 @@ import { listMessageHistory, projectHistoryQuery } from "./message-history.js";
 import { z } from "zod";
 import { config } from "./config.js";
 import { pool } from "./db.js";
+import { checkSchema } from "./schema-readiness.js";
 import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issueCode, codeHash, equalDigest, requestHash, bearerProjectKey } from "./security.js";
 import { renderTemplate, templates, TemplateInputError, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
@@ -50,7 +51,13 @@ async function authenticate(req:AuthRequest,res:Response,next:NextFunction):Prom
   } catch(e){next(e)}
 }
 app.get("/health",(_req,res)=>{res.json({ok:true,service:"ProjectMail API",version:"0.1.0"});});
-app.get("/ready",asyncHandler(async (_req,res)=>{await pool.query("SELECT 1");res.json({ready:true});}));
+app.get("/ready",asyncHandler(async (_req,res)=>{
+  res.setHeader("Cache-Control","no-store");
+  try{
+    const ready=await checkSchema(pool);
+    res.status(ready?200:503).json({ready});
+  }catch{res.status(503).json({ready:false})}
+}));
 app.use("/console",consoleRoutes);
 app.use("/v1",(req:AuthRequest,res,next)=>{
   res.setHeader("Cache-Control","no-store");
@@ -224,6 +231,16 @@ app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
   console.error("Mail API request failed",err instanceof Error?err.name:"unknown");
   res.status(500).json({error:"Internal server error"});
 });
+// Production starts neither HTTP nor workers until the exact migration ledger is verified.
+if(process.env.NODE_ENV==="production"){
+  let ready=false;
+  try{ready=await checkSchema(pool)}catch{}
+  if(!ready){
+    console.error("ProjectMail startup blocked: dedicated schema unavailable or migration ledger mismatch");
+    await pool.end();
+    process.exit(1);
+  }
+}
 startQueueWorker();
 startMtaEvidenceWorker();
 app.listen(config.port,"0.0.0.0",()=>console.log(`ProjectMail API listening on :${config.port}`));

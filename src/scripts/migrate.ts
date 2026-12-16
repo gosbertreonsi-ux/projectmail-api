@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import pg from "pg";
+import { schemaScripts as scripts } from "../schema-readiness.js";
 
 const url=process.env.DATABASE_URL;
 if(!url)throw new Error("DATABASE_URL is required");
@@ -11,12 +12,7 @@ if(!/^projectmail(?:[-_][a-z0-9_-]+)?$/i.test(dbName))
  throw new Error("Refusing migration: DATABASE_URL is not a dedicated ProjectMail database");
 if(process.env.NODE_ENV==="production" && process.env.PROJECTMAIL_MIGRATION_APPROVED!=="true")
  throw new Error("Production migration requires PROJECTMAIL_MIGRATION_APPROVED=true in a trusted one-shot maintenance shell");
-const scripts=[
- "001_schema.sql","002_platform_foundation.sql","003_sender_authorization.sql",
- "004_console_auth.sql","005_console_mfa.sql","006_recovery_audit_events.sql",
- "007_account_limits_mta_feedback.sql","008_mta_events_and_abuse.sql",
- "009_durable_mta_journal.sql"
-];
+
 const client=new pg.Client({connectionString:url});
 await client.connect();
 try {

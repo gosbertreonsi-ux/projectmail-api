@@ -1,0 +1,42 @@
+# Optional manual Render Blueprint. Internal HTTPS email pilot only.
+services:
+  - type: web
+    name: projectmail-api
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: 'off'
+    dockerfilePath: ./deploy/selfhost/Dockerfile
+    dockerContext: .
+    healthCheckPath: /ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PROJECTMAIL_HOSTED_PILOT
+        value: 'true'
+      - key: MAIL_DRIVER
+        value: brevo
+      - key: PROJECTMAIL_ALLOW_EXTERNAL_SENDING
+        value: 'false'
+      - key: PROJECTMAIL_ENABLE_CONSOLE_AUTH
+        value: 'false'
+      - key: PROJECTMAIL_MTA_EVENTS_ENABLED
+        value: 'false'
+      - key: PROJECTMAIL_MIGRATION_APPROVED
+        value: 'false'
+      - key: MAX_PROJECT_MESSAGES_PER_MINUTE
+        value: '20'
+      - key: MAX_PROJECT_MESSAGES_PER_DAY
+        value: '100'
+      - key: MAIL_FROM_NAME
+        value: ProjectMail
+      - key: DATABASE_URL
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM_EMAIL
+        sync: false
+      - key: MAIL_ENCRYPTION_KEY_BASE64
+        sync: false
+      - key: OTP_PEPPER
+        sync: false

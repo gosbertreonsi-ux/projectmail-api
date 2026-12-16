@@ -1,4 +1,9 @@
 import "dotenv/config";
+import { hostedPilotErrors } from "./hosted-pilot.js";
+if(process.env.PROJECTMAIL_HOSTED_PILOT==="true"){
+ const errors=hostedPilotErrors(process.env);
+ if(errors.length)throw new Error("Hosted pilot blocked: "+errors.join("; "));
+}
 import { readSelfHostedSmtpSettings } from "./selfhosted-smtp.js";
 export type Driver = "smtp" | "brevo" | "selfhosted_smtp";
 function need(name: string): string { const v = process.env[name]; if (!v) throw new Error(`${name} is required`); return v; }
