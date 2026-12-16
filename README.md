@@ -85,7 +85,7 @@ All `/v1/*` routes require `Authorization: Bearer pmk_...` and are **server-to-s
 
 The MFA console includes a message history panel with project/status filtering and manual refresh. Its account-scoped `GET /console/messages` endpoint also accepts `projectId`; a different account’s projects return no rows. History never includes message bodies, OTPs, API keys or recipient hashes. Offset pages reflect live data and may shift when new messages arrive.
 
-Valid OTP purposes: `email_verification`, `password_reset`. A successful verification is a **one-time event**. The consuming app must update **its own** user verification flag after `verified:true` — the service cannot edit E-Shop or AskDocs users by itself.
+Valid OTP purposes: `email_verification`, `password_reset`. A repeated OTP issue request with the same idempotency key reports the original message status and remaining challenge lifetime (zero if expired, invalidated, consumed or attempts exhausted); it does not issue a fresh code. The queue discards unsent managed OTPs that are no longer valid, while application-owned OTP templates remain under the originating application’s control. A successful verification is a **one-time event**. The consuming app must update **its own** user verification flag after `verified:true` — the service cannot edit E-Shop or AskDocs users by itself.
 
 ### Important integration rule for existing E-Shop
 

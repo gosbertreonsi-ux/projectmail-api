@@ -32,9 +32,15 @@ export function codeHash(secret: string, id: string, emailHash: string, purpose:
   return createHmac("sha256", secret).update([id, emailHash, purpose, code].join(":"), "utf8").digest("hex");
 }
 export function equalDigest(a: string, b: string): boolean {
+  if (!/^[a-f0-9]{64}$/i.test(a) || !/^[a-f0-9]{64}$/i.test(b)) return false;
   const x = Buffer.from(a, "hex"), y = Buffer.from(b, "hex");
   return x.length === y.length && timingSafeEqual(x, y);
 }
 export function requestHash(secret: string, payload: unknown): string {
   return createHmac("sha256", secret).update(JSON.stringify(payload)).digest("hex");
+}
+
+export function bearerProjectKey(header: string | undefined): string | null {
+  const match = /^Bearer ([A-Za-z0-9._~-]{30,150})$/i.exec(header ?? "");
+  return match?.[1] ?? null;
 }

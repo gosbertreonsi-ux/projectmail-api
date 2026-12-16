@@ -3,12 +3,16 @@ export class ProjectMailClient {
   constructor(private readonly baseUrl:string,private readonly apiKey:string){}
   private async post<T>(route:string,payload:unknown,idempotencyKey?:string):Promise<T>{
     const response=await fetch(`${this.baseUrl.replace(/\/$/,"")}${route}`,{
-      method:"POST",signal:AbortSignal.timeout(15_000),headers:{
+      method:"POST",redirect:"error",signal:AbortSignal.timeout(15_000),headers:{
         "Authorization":`Bearer ${this.apiKey}`,
         "Content-Type":"application/json",
         ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{})
       },body:JSON.stringify(payload),
     });
+    if(route==="/v1/otp/verify" && response.status===400){
+      const body:unknown=await response.json().catch(()=>null);
+      if((body as {verified?:unknown}|null)?.verified===false)return body as T;
+    }
     if(!response.ok)throw new Error(`Mail API ${route} returned HTTP ${response.status}`);
     return response.json() as Promise<T>;
   }

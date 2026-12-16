@@ -1,15 +1,16 @@
+export class TemplateInputError extends Error {}
 export type Template = "otp_code" | "welcome" | "order_created" | "delivery_update" | "custom_text";
 export const templates: Template[] = ["otp_code", "welcome", "order_created", "delivery_update", "custom_text"];
 function field(data: Record<string,string>, name: string, limit = 160): string {
   const value = data[name]?.trim();
-  if (!value || value.length > limit || /[\r\n\x00-\x1f]/.test(value)) throw new Error(`Missing or unsafe template field: ${name}`);
+  if (!value || value.length > limit || /[\r\n\x00-\x1f]/.test(value)) throw new TemplateInputError(`Missing or unsafe template field: ${name}`);
   return value;
 }
 export function renderTemplate(name: Template, fields: Record<string,string>): {subject: string; text: string} {
   const app = field(fields, "appName", 80);
   if (name === "otp_code") {
     const code = field(fields, "code", 8);
-    if (!/^\d{8}$/.test(code)) throw new Error("OTP must have eight digits");
+    if (!/^\d{8}$/.test(code)) throw new TemplateInputError("OTP must have eight digits");
     return { subject: `${app}: email verification code`, text: `Your ${app} verification code is ${code}. It expires in 10 minutes. Do not share it.` };
   }
   if (name === "welcome") return { subject: `Welcome to ${app}`, text: `Welcome to ${app}. Your account is ready.` };
@@ -23,8 +24,8 @@ export function renderTemplate(name: Template, fields: Record<string,string>): {
   }
   if (name === "custom_text") {
     const subject = field(fields, "subject", 180), text = fields.text?.trim();
-    if (!text || text.length > 10000) throw new Error("Invalid custom text");
+    if (!text || text.length > 10000) throw new TemplateInputError("Invalid custom text");
     return { subject, text };
   }
-  throw new Error("Unsupported template");
+  throw new TemplateInputError("Unsupported template");
 }

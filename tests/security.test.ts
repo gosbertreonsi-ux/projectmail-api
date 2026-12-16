@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomBytes} from "node:crypto";
-import {freshId,randomProjectKey,keyHash,maskedEmail,fingerprint,seal,unseal,issueCode,codeHash,equalDigest,requestHash} from "../src/security.ts";
+import {freshId,randomProjectKey,keyHash,maskedEmail,fingerprint,seal,unseal,issueCode,codeHash,equalDigest,requestHash,bearerProjectKey} from "../src/security.ts";
 const k=randomBytes(32).toString("base64"),secret=randomBytes(32).toString("hex");
 test("projects have unique high-entropy keys; only hashes need storage",()=>{
   const a=randomProjectKey(),b=randomProjectKey();
@@ -24,4 +24,17 @@ test("idempotency content comparison and email masking",()=>{
   assert.equal(requestHash(secret,{a:1}),requestHash(secret,{a:1}));
   assert.notEqual(requestHash(secret,{a:1}),requestHash(secret,{a:2}));
   assert.equal(maskedEmail("Alice@Example.ORG"),"a***@example.org");
+});
+
+test("malformed digests cannot compare equal",()=>{
+  assert.equal(equalDigest("",""),false);
+  assert.equal(equalDigest("xx","yy"),false);
+  assert.equal(equalDigest("a".repeat(63),"a".repeat(63)),false);
+  assert.equal(equalDigest("a".repeat(64),"a".repeat(64)),true);
+});
+test("Bearer parsing rejects malformed credential strings",()=>{
+  const key=randomProjectKey();
+  assert.equal(bearerProjectKey("Bearer "+key),key);
+  assert.equal(bearerProjectKey("bearer "+key),key);
+  for(const value of [undefined,"Bearer short","Basic "+key,"Bearer "+key+", Bearer "+key,"Bearer "+key+" "])assert.equal(bearerProjectKey(value),null);
 });

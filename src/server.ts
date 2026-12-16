@@ -3,8 +3,8 @@ import { listMessageHistory, projectHistoryQuery } from "./message-history.js";
 import { z } from "zod";
 import { config } from "./config.js";
 import { pool } from "./db.js";
-import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issueCode, codeHash, equalDigest, requestHash } from "./security.js";
-import { renderTemplate, templates, type Template } from "./templates.js";
+import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issueCode, codeHash, equalDigest, requestHash, bearerProjectKey } from "./security.js";
+import { renderTemplate, templates, TemplateInputError, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
 import consoleRoutes from "./console-routes.js";
@@ -24,7 +24,6 @@ const mailSchema=z.object({
 }).strict();
 const otpIssueSchema=z.object({email:z.email().max(254),purpose:z.enum(["email_verification","password_reset"]),appName:z.string().trim().min(1).max(80)}).strict();
 const otpVerifySchema=z.object({challengeId:z.uuid(),email:z.email().max(254),purpose:z.enum(["email_verification","password_reset"]),code:z.string().regex(/^\d{8}$/)}).strict();
-const keySchema=z.string().min(30).max(150);
 
 type Project={id:string;slug:string;display_name:string};
 type AuthRequest=Request & {project?:Project};
@@ -43,9 +42,8 @@ function project(req:AuthRequest):Project {
 }
 async function authenticate(req:AuthRequest,res:Response,next:NextFunction):Promise<void>{
   try {
-    const auth=req.header("authorization")??"";
-    if(!auth.startsWith("Bearer "))throw new ApiError(401,"A server-side project API key is required");
-    const key=keySchema.parse(auth.slice(7));
+    const key=bearerProjectKey(req.header("authorization"));
+    if(!key)throw new ApiError(401,"A valid server-side project API key is required");
     const result=await pool.query(`SELECT p.id,p.slug,p.display_name FROM mail_projects p JOIN mail_accounts a ON a.id=p.account_id WHERE p.api_key_hash=$1 AND p.active=true AND a.status IN ('internal','approved')`,[keyHash(key)]);
     if(!result.rows[0])throw new ApiError(401,"Invalid project API key");
     req.project=result.rows[0] as Project;next();
@@ -54,7 +52,11 @@ async function authenticate(req:AuthRequest,res:Response,next:NextFunction):Prom
 app.get("/health",(_req,res)=>{res.json({ok:true,service:"ProjectMail API",version:"0.1.0"});});
 app.get("/ready",asyncHandler(async (_req,res)=>{await pool.query("SELECT 1");res.json({ready:true});}));
 app.use("/console",consoleRoutes);
-app.use("/v1",(req:AuthRequest,res,next)=>{void authenticate(req,res,next);});
+app.use("/v1",(req:AuthRequest,res,next)=>{
+  res.setHeader("Cache-Control","no-store");
+  res.setHeader("X-Content-Type-Options","nosniff");
+  void authenticate(req,res,next);
+});
 
 async function locked<T>(projectId:string,fn:(client:PoolClient)=>Promise<T>):Promise<T>{
   const db=await pool.connect();
@@ -170,10 +172,14 @@ app.post("/v1/otp/issue",asyncHandler(async(req,res)=>{
   const email=normalizedEmail(input.email), emailHash=fingerprint(config.otpPepper,email);
   const digest=requestHash(config.otpPepper,{email,purpose:input.purpose,appName:input.appName});
   const result=await locked(p.id,async db=>{
-    const prev=await db.query(`SELECT id,status,request_digest,challenge_id FROM mail_messages WHERE project_id=$1 AND idempotency_key=$2`,[p.id,key]);
+    const prev=await db.query(`SELECT m.id,m.status,m.request_digest,m.challenge_id,
+      CASE WHEN c.consumed_at IS NULL AND c.invalidated_at IS NULL AND c.attempts<5
+        THEN GREATEST(0,FLOOR(EXTRACT(EPOCH FROM c.expires_at-now())))::int ELSE 0 END AS remaining
+      FROM mail_messages m LEFT JOIN mail_otp_challenges c ON c.id=m.challenge_id AND c.project_id=m.project_id
+      WHERE m.project_id=$1 AND m.idempotency_key=$2`,[p.id,key]);
     if(prev.rows[0]) {
       if(prev.rows[0].request_digest!==digest)throw new ApiError(409,"Idempotency key reused for different content");
-      return {messageId:prev.rows[0].id,challengeId:prev.rows[0].challenge_id,duplicate:true};
+      return {messageId:prev.rows[0].id,challengeId:prev.rows[0].challenge_id,duplicate:true,status:prev.rows[0].status,expiresInSeconds:prev.rows[0].remaining??0};
     }
     const recent=await db.query(`SELECT count(*)::int AS used,max(created_at) AS last FROM mail_otp_challenges
       WHERE project_id=$1 AND email_hash=$2 AND purpose=$3 AND created_at>now()-interval '15 minutes'`,[p.id,emailHash,input.purpose]);
@@ -186,9 +192,9 @@ app.post("/v1/otp/issue",asyncHandler(async(req,res)=>{
     await db.query(`INSERT INTO mail_otp_challenges(id,project_id,email_hash,purpose,code_hash,expires_at)
       VALUES($1,$2,$3,$4,$5,now()+interval '10 minutes')`,[challengeId,p.id,emailHash,input.purpose,codeHash(config.otpPepper,challengeId,emailHash,input.purpose,code)]);
     const job=await queueMessage(db,{projectId:p.id,idempotencyKey:key,digest,email,template:"otp_code",subject,text,challengeId});
-    return {messageId:job.id,challengeId,duplicate:false};
+    return {messageId:job.id,challengeId,duplicate:false,status:job.status,expiresInSeconds:600};
   });
-  res.status(202).json({...result,status:"QUEUED",expiresInSeconds:600});
+  res.status(202).json(result);
   if(!result.duplicate)void processQueueBatch().catch(()=>console.error("Queue processing failed"));
 }));
 app.post("/v1/otp/verify",asyncHandler(async(req,res)=>{
@@ -208,7 +214,11 @@ app.post("/v1/otp/verify",asyncHandler(async(req,res)=>{
   res.setHeader("Cache-Control","no-store");res.status(verified?200:400).json({verified});
 }));
 app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
-  if(err instanceof ApiError){res.status(err.code).json({error:err.message});return}
+  if(err instanceof ApiError){if(err.code===401)res.setHeader("WWW-Authenticate",'Bearer realm="ProjectMail"');res.status(err.code).json({error:err.message});return}
+  if(err instanceof TemplateInputError){res.status(400).json({error:"Invalid template fields"});return}
+  const parserError=err as {type?:string}|null;
+  if(parserError?.type==="entity.parse.failed"){res.status(400).json({error:"Invalid JSON"});return}
+  if(parserError?.type==="entity.too.large"){res.status(413).json({error:"Request body too large"});return}
   if(err instanceof z.ZodError){res.status(400).json({error:"Invalid request",issues:err.issues.map(i=>({path:i.path.join("."),message:i.message}))});return}
   // Never log request body, credentials, recipient, plaintext OTP or encrypted payload.
   console.error("Mail API request failed",err instanceof Error?err.name:"unknown");

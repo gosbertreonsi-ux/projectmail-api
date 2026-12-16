@@ -14,6 +14,14 @@ export async function processQueueBatch(): Promise<void> {
     await pool.query(`UPDATE mail_messages SET status='UNKNOWN', encrypted_payload=NULL, lease_until=NULL,
       failure_reason='Worker interrupted after send started; manual provider reconciliation required',updated_at=now()
       WHERE status='PROCESSING' AND lease_until < now()`);
+    // Managed OTPs that cannot be verified must not be dispatched or retried.
+    // Application-owned OTP templates have no challenge_id and are unaffected.
+    await pool.query(`UPDATE mail_messages m SET status='FAILED', encrypted_payload=NULL,
+      lease_until=NULL,failure_reason='OTP challenge no longer valid',updated_at=now()
+      WHERE m.status IN ('QUEUED','RETRY') AND m.challenge_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM mail_otp_challenges c WHERE c.id=m.challenge_id
+        AND c.project_id=m.project_id AND c.expires_at>now() AND c.consumed_at IS NULL
+        AND c.invalidated_at IS NULL AND c.attempts<5)`);
     for(let i=0;i<8;i++) {
       // Do not dispatch queued work for revoked keys, suspended accounts or
       // unverified external From domains. Operators must reconcile held jobs.
@@ -23,6 +31,9 @@ export async function processQueueBatch(): Promise<void> {
         JOIN mail_accounts a ON a.id=p.account_id
         JOIN mail_account_sending_policies policy ON policy.account_id=a.id AND policy.paused=false
         WHERE m.status IN ('QUEUED','RETRY') AND m.next_attempt_at<=now()
+        AND (m.challenge_id IS NULL OR EXISTS (SELECT 1 FROM mail_otp_challenges c
+          WHERE c.id=m.challenge_id AND c.project_id=m.project_id AND c.expires_at>now()
+            AND c.consumed_at IS NULL AND c.invalidated_at IS NULL AND c.attempts<5))
         AND NOT EXISTS (SELECT 1 FROM mail_suppressions s WHERE s.account_id=a.id AND s.recipient_hash=m.recipient_hash)
         AND (a.status='internal' OR (
           a.status='approved' AND $1::boolean AND EXISTS (
