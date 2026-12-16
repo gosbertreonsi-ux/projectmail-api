@@ -10,7 +10,8 @@ export async function processQueueBatch(): Promise<void> {
   try {
     // A lease that expires after a crash is UNKNOWN rather than auto-retried:
     // a provider may have accepted the email before the process died.
-    await pool.query(`UPDATE mail_messages SET status='UNKNOWN', encrypted_payload=NULL,
+    // All completion writes are fenced by PROCESSING status and attempt number.
+    await pool.query(`UPDATE mail_messages SET status='UNKNOWN', encrypted_payload=NULL, lease_until=NULL,
       failure_reason='Worker interrupted after send started; manual provider reconciliation required',updated_at=now()
       WHERE status='PROCESSING' AND lease_until < now()`);
     for(let i=0;i<8;i++) {
@@ -43,20 +44,20 @@ export async function processQueueBatch(): Promise<void> {
         const providerId=await deliver({...payload,messageId:job.id});
         // ACCEPTED means provider accepted it, not confirmed inbox delivery.
         await pool.query(`UPDATE mail_messages SET status='ACCEPTED',provider_id=$2,
-          encrypted_payload=NULL,lease_until=NULL,failure_reason=NULL,updated_at=now() WHERE id=$1`,[job.id,providerId]);
+          encrypted_payload=NULL,lease_until=NULL,failure_reason=NULL,updated_at=now() WHERE id=$1 AND status='PROCESSING' AND attempts=$3`,[job.id,providerId,job.attempts]);
       } catch(e) {
         const reason=e instanceof Error?e.message:"Delivery failed";
         if (e instanceof TransientRejected && job.attempts<5) {
           const delay=Math.min(300,5*2**job.attempts);
           await pool.query(`UPDATE mail_messages SET status='RETRY',next_attempt_at=now()+($2::int*interval '1 second'),
-            lease_until=NULL,failure_reason=$3,updated_at=now() WHERE id=$1`,[job.id,delay,reason.slice(0,250)]);
+            lease_until=NULL,failure_reason=$3,updated_at=now() WHERE id=$1 AND status='PROCESSING' AND attempts=$4`,[job.id,delay,reason.slice(0,250),job.attempts]);
         } else if (e instanceof TransientRejected || e instanceof PermanentRejected) {
           await pool.query(`UPDATE mail_messages SET status='FAILED',encrypted_payload=NULL,
-            lease_until=NULL,failure_reason=$2,updated_at=now() WHERE id=$1`,[job.id,reason.slice(0,250)]);
+            lease_until=NULL,failure_reason=$2,updated_at=now() WHERE id=$1 AND status='PROCESSING' AND attempts=$3`,[job.id,reason.slice(0,250),job.attempts]);
         } else {
           // Timeouts are ambiguous; do not blindly resend or log payload.
           await pool.query(`UPDATE mail_messages SET status='UNKNOWN',encrypted_payload=NULL,
-            lease_until=NULL,failure_reason='Provider result ambiguous; manual review required',updated_at=now() WHERE id=$1`,[job.id]);
+            lease_until=NULL,failure_reason='Provider result ambiguous; manual review required',updated_at=now() WHERE id=$1 AND status='PROCESSING' AND attempts=$2`,[job.id,job.attempts]);
         }
       }
     }
