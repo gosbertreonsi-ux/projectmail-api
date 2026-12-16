@@ -1,6 +1,6 @@
 # ProjectMail API — one shared email service for all your applications
 
-**Unified launch candidate (RC1) — internal transactional email API with optional private self-hosted SMTP.**
+**Unified launch candidate (RC2) — internal transactional email API with optional private self-hosted SMTP.**
 
 For the current deployment procedure and production gates, see [Unified Launch Runbook](docs/UNIFIED_LAUNCH_RUNBOOK.md). Public customer sending is disabled by default; live production delivery is not yet certified.
 
@@ -20,6 +20,10 @@ For the current deployment procedure and production gates, see [Unified Launch R
 ## What it does NOT yet do
 
 This is an internal release candidate, not a production-certified public email platform. Domain ownership checks, operator console, and trusted outbound MTA feedback are implemented; real DNS/DKIM configuration, complete inbound DSN/complaint ingestion, per-tenant DKIM and Return-Path alignment, inbox hosting, commercial billing and independent deliverability validation are still outstanding. `ACCEPTED` means the upstream provider accepted an email, **not** that it was delivered. Use an approved sender/domain to send to external inboxes. Running your own direct-to-Gmail SMTP requires a suitable server/IP, PTR, SPF/DKIM/DMARC, reputation handling and operations. Free Render blocks SMTP ports 25/465/587, so the hosted adapter uses HTTPS.
+
+## Release validation before local startup
+
+Use [RC2 release checklist](docs/RC2_RELEASE_CHECKLIST.md). The new Windows validation script performs dependency installation, unit tests and build by default, and can optionally run integration tests against a new disposable PostgreSQL container. It does not use existing databases or keys. GitHub publishes the commit-stamped, SHA-256-checksummed release ZIP only after both CI jobs pass.
 
 ## Quick start — Windows PowerShell 5.1
 

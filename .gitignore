@@ -10,3 +10,6 @@ coverage/
 deploy/selfhost/stack.env
 deploy/selfhost/data/
 deploy/selfhost/certs/
+
+# Local release validation outputs
+release/
