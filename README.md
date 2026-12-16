@@ -9,7 +9,7 @@ For the current deployment procedure and production gates, see [Unified Launch R
 - One independent Node.js + TypeScript service; PostgreSQL tables isolated from E-Shop.
 - A separate random, revocable project API key for each app (`eshop`, `leehub`, `askdocs`, `trading-pulse`, etc.). Only SHA-256 hashes of API keys are stored.
 - Server-to-server `POST /v1/messages` with built-in templates (`otp_code`, `welcome`, `order_created`, `delivery_update`, `custom_text`).
-- Postgres-backed queue with retry for explicit provider 429/5xx responses, **UNKNOWN** for ambiguous provider/network outcomes. No blind retry after a network timeout.
+- Postgres-backed queue with retry for explicit rate limits and SMTP temporary rejections, **UNKNOWN** for ambiguous provider/network outcomes. No blind retry after a network timeout.
 - AES-256-GCM encryption of queued message bodies; ciphertext removed once provider accepts/rejects conclusively or outcome is ambiguous.
 - OTP issue/verify with 8 digits, 10-min expiry, max 5 attempts, 60s issue cooldown and max 3 issues per 15 minutes per recipient/project; keyed HMAC hashes only (never plaintext OTP in logs or tables).
 - Read-only per-project message/status endpoints and stats, without exposing email bodies.
@@ -92,8 +92,8 @@ E-Shop already creates its own OTP challenge and verifies it internally. **Do no
 
 - Each project is isolated by its own API key and `project_id` in every lookup.
 - Queue messages do not contain plaintext OTPs in the database; decryption uses a separate backend-only 32-byte key. **Do not rotate that key while messages are pending.** Back up the key securely.
-- A provider `429`/`5xx` rejection gets bounded retries. A network timeout or interrupted send becomes `UNKNOWN` (no blind retry). Manual provider reconciliation is needed to resolve it.
-- One worker process is sufficient for MVP. Postgres row-lock claiming supports concurrency, but there is no robust production reconciliation dashboard yet.
+- A provider `429` or explicit SMTP `4xx` temporary rejection gets bounded retries. HTTP `5xx`, timeouts, conflicting requests and interrupted sends become `UNKNOWN` (no blind retry). HTTP `201` indicates acceptance even if the response body cannot be read. Manual provider reconciliation is needed to resolve it.
+- Postgres row-lock claiming supports concurrency. Completion writes are fenced by processing status and attempt number so a late worker cannot overwrite a recovered message. Uncertain sends still require operator reconciliation.
 - Message limits (per minute and per day, plus recipient hourly quotas) are enforced per project inside a database transaction. This is not a fully audited abuse-prevention, deliverability or compliance system.
 - Do not use for bulk promotional mail or marketing lists without unsubscribe/consent/suppression infrastructure.
 - Free Render apps sleep. Keep the built-in worker with the HTTP service for previews; evaluate a reliable paid worker before production. Provider limits still apply.
