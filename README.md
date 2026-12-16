@@ -1,6 +1,8 @@
 # ProjectMail API — one shared email service for all your applications
 
-**MVP v0.1 — self-owned application API, not a self-hosted internet mail relay.**
+**Unified launch candidate (RC1) — internal transactional email API with optional private self-hosted SMTP.**
+
+For the current deployment procedure and production gates, see [Unified Launch Runbook](docs/UNIFIED_LAUNCH_RUNBOOK.md). Public customer sending is disabled by default; live production delivery is not yet certified.
 
 ## What you get
 
@@ -11,31 +13,34 @@
 - AES-256-GCM encryption of queued message bodies; ciphertext removed once provider accepts/rejects conclusively or outcome is ambiguous.
 - OTP issue/verify with 8 digits, 10-min expiry, max 5 attempts, 60s issue cooldown and max 3 issues per 15 minutes per recipient/project; keyed HMAC hashes only (never plaintext OTP in logs or tables).
 - Read-only per-project message/status endpoints and stats, without exposing email bodies.
-- Pluggable outgoing drivers: SMTP to **Mailpit** locally, or **Brevo HTTPS API** for hosted deployments.
+- Pluggable outgoing drivers: SMTP to **Mailpit** locally, **Brevo HTTPS API** for hosted deployments, or authenticated private **self-hosted SMTP** using verified STARTTLS.
+- MFA-gated operator/customer console, scoped account roles, sender/domain authorization, account quotas and suppression, signed MTA events, durable sanitized journal, and monitoring.
 - SDK and integration examples; secrets stay on each app's backend.
 
 ## What it does NOT yet do
 
-This is a tested API starter, not a production-certified email platform. It does NOT provide inbox hosting, inbound replies, SPF/DKIM domain management, bounce/unsubscribe event webhooks, visual template builder, admin dashboard, subscriptions/marketing compliance, multi-node delivery proofs or independent deliverability infrastructure. `ACCEPTED` means the upstream provider accepted an email, **not** that it was delivered. Use an approved sender/domain to send to external inboxes. Running your own direct-to-Gmail SMTP requires a suitable server/IP, PTR, SPF/DKIM/DMARC, reputation handling and operations. Free Render blocks SMTP ports 25/465/587, so the hosted adapter uses HTTPS.
+This is an internal release candidate, not a production-certified public email platform. Domain ownership checks, operator console, and trusted outbound MTA feedback are implemented; real DNS/DKIM configuration, complete inbound DSN/complaint ingestion, per-tenant DKIM and Return-Path alignment, inbox hosting, commercial billing and independent deliverability validation are still outstanding. `ACCEPTED` means the upstream provider accepted an email, **not** that it was delivered. Use an approved sender/domain to send to external inboxes. Running your own direct-to-Gmail SMTP requires a suitable server/IP, PTR, SPF/DKIM/DMARC, reputation handling and operations. Free Render blocks SMTP ports 25/465/587, so the hosted adapter uses HTTPS.
 
 ## Quick start — Windows PowerShell 5.1
 
 Requirements: Node.js 22+, Docker Desktop, PostgreSQL via Docker (or a separate Neon branch/database). Never point this at E-Shop's current database.
 
 ```powershell
-Expand-Archive "$HOME\Downloads\ProjectMail-MultiProject-Email-API.zip" -DestinationPath "$HOME\Projects" -Force
 Set-Location "$HOME\Projects\projectmail-api"
-Copy-Item .env.example .env
+# For a new checkout only; never replace an existing .env.
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 # Generate two DIFFERENT random secrets and paste into .env
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 # The first goes to MAIL_ENCRYPTION_KEY_BASE64, second to OTP_PEPPER.
 notepad .env
 docker compose up -d
-npm.cmd install
+npm.cmd ci
 npm.cmd test
 npm.cmd run build
+# Confirm DATABASE_URL points to the dedicated local ProjectMail database first.
 npm.cmd run db:migrate
+# Create only projects that do not already exist; keep existing API keys.
 npm.cmd run project:add -- eshop "E-Shop"
 npm.cmd run project:add -- leehub "LeeHub Media"
 npm.cmd run project:add -- askdocs "AskDocs"
@@ -44,7 +49,7 @@ npm.cmd run dev
 
 One new API key will be printed **once** for each project. Store each in only that project's BACKEND environment (e.g. `MAIL_API_KEY`); keep it out of Git, browser JavaScript and logs. If compromised, rotate a project's key immediately with `npm run project:rotate -- eshop` on a trusted machine connected to the dedicated mail database. The previous key stops working.
 
-Open **http://localhost:4004/health** and **http://localhost:8025** (Mailpit inbox).
+Open **http://localhost:4004/health** and **http://localhost:8125** (Mailpit inbox). The local Compose SMTP port is **1125**, and PostgreSQL is **5547**. Existing local `.env` files must be checked manually; do not overwrite stable secrets. If you use a different SMTP server, explicitly set its port.
 
 If using the prepared `scripts/start-local.ps1`, configure `.env` before running it.
 
@@ -131,5 +136,5 @@ For hosted deployments, use the HTTPS ProjectMail service URL. Copy `src/sdk/pro
 - [ ] Check 401 for wrong key, 400 for malformed inputs, 409 for reused idempotency key, and throttling
 - [ ] Test OTP expiry, wrong attempts, replay and concurrent requests against PostgreSQL
 - [ ] Verify retry policy, lease recovery and UNKNOWN reconciliation
-- [ ] Add authentication for future admin dashboard and key rotation, inbound delivery webhooks, suppression lists and retention schedule
+- [ ] Validate MFA console, key rotation and suppression; finish inbound DSN/complaint ingestion, retention and production operational review
 - [ ] Security testing and production worker reliability review before real user traffic
