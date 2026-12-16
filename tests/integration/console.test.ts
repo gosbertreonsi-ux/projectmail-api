@@ -61,12 +61,18 @@ test("full console MFA/cookie/tenant isolation on disposable PostgreSQL",async t
    [internalProjectId,"internal-"+suffix,createHash("sha256").update("api-internal-"+suffix).digest("hex"),internalId]);
  await client.query("INSERT INTO mail_projects(id,slug,display_name,api_key_hash,account_id) VALUES($1,$2,'External private app',$3,$4)",
    [externalProjectId,"external-"+suffix,createHash("sha256").update("api-external-"+suffix).digest("hex"),externalId]);
+ const internalMessage=randomUUID(),externalMessage=randomUUID();
+ for(const [id,pid] of [[internalMessage,internalProjectId],[externalMessage,externalProjectId]]){
+   await client.query("INSERT INTO mail_messages(id,project_id,idempotency_key,request_digest,recipient_hash,recipient_mask,template,status) VALUES($1,$2,$3,$4,$5,'t***@example.org','welcome','FAILED')",[id,pid,id,"a".repeat(64),"b".repeat(64)]);
+ }
  const child=await launchServer();
  t.after(()=>{child.kill()});
  const page=await fetch(base+"/console");
  assert.equal(page.status,200);
  assert.match(page.headers.get("content-security-policy")||"",/frame-ancestors 'none'/);
  assert.equal((await call("/console/me")).res.status,401);
+ assert.equal((await call("/console/messages")).res.status,401);
+ assert.equal((await call("/v1/messages")).res.status,401);
  const cross=await call("/console/auth/login",{
    email,password:pass,accountSlug:"projectmail-internal"},undefined,{"Origin":"https://evil.example"});
  assert.equal(cross.res.status,403);
@@ -104,6 +110,22 @@ test("full console MFA/cookie/tenant isolation on disposable PostgreSQL",async t
  assert.equal(domains.res.status,200);
  const stats=await call("/console/summary",undefined,cookie);
  assert.equal(stats.res.status,200);
+ const history=await call("/console/messages?projectId="+internalProjectId+"&status=FAILED&limit=1",undefined,cookie);
+ assert.equal(history.res.status,200);
+ assert.equal(history.data.messages.length,1);
+ assert.equal(history.data.messages[0].id,internalMessage);
+ assert.equal(history.data.messages[0].recipient_mask,"t***@example.org");
+ assert.ok(!("encrypted_payload" in history.data.messages[0]));
+ assert.ok(!("recipient_hash" in history.data.messages[0]));
+ assert.match(history.res.headers.get("cache-control")||"",/no-store/);
+ const foreign=await call("/console/messages?projectId="+externalProjectId,undefined,cookie);
+ assert.equal(foreign.res.status,200);assert.deepEqual(foreign.data.messages,[]);
+ assert.equal((await call("/console/messages?limit=101",undefined,cookie)).res.status,400);
+ const apiKey="pmk_"+randomUUID()+randomUUID();
+ await client.query("UPDATE mail_projects SET api_key_hash=$1 WHERE id=$2",[createHash("sha256").update(apiKey).digest("hex"),internalProjectId]);
+ const api=await call("/v1/messages?status=FAILED",undefined,undefined,{Authorization:"Bearer "+apiKey});
+ assert.equal(api.res.status,200);assert.deepEqual(api.data.messages.map((m:any)=>m.id),[internalMessage]);
+ assert.equal((await call("/v1/messages?projectId="+externalProjectId,undefined,undefined,{Authorization:"Bearer "+apiKey})).res.status,400);
  const badLogout=await call("/console/auth/logout",{},cookie);
  assert.equal(badLogout.res.status,403);
  const csrf=await call("/console/auth/csrf",undefined,cookie);

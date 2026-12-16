@@ -13,6 +13,7 @@ import { consolePage, consoleScript, consoleStyles } from "./console-ui.js";
 import { createRecoveryCodes, isRecoveryCode, recoveryCodeHash } from "./console-recovery.js";
 import { canInvite, canReadAudit, canViewEvents, type ConsoleRole } from "./console-roles.js";
 import { getMtaHealth, operationalWarnings } from "./mta-health.js";
+import { listMessageHistory, consoleHistoryQuery } from "./message-history.js";
 
 type Role="owner"|"admin"|"developer"|"billing"|"viewer";
 type Principal={userId:string;email:string;accountId:string;accountSlug:string;accountName:string;role:Role;sessionId:string;token:string};
@@ -440,6 +441,14 @@ router.post("/invitations/accept",sameOrigin,async(req,res,next)=>{
     }catch(e){await db.query("ROLLBACK");throw e}finally{db.release()}
     if(!added){res.status(400).json({error:"Invalid or expired invitation"});return}
     res.status(200).json({accepted:true,notice:"Sign in again using the invited account slug."});
+  }catch(e){next(e)}
+});
+router.get("/messages",async(req,res,next)=>{
+  try {
+    const p=(req as ConsoleRequest).principal!;
+    if(!canViewEvents(p.role)){res.status(403).json({error:"Permission denied"});return}
+    const filters=consoleHistoryQuery.parse(req.query);
+    res.json(await listMessageHistory(pool,{accountId:p.accountId},filters));
   }catch(e){next(e)}
 });
 router.get("/events",async(req,res,next)=>{

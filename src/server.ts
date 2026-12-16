@@ -1,4 +1,5 @@
 import express, {type Request,type Response,type NextFunction} from "express";
+import { listMessageHistory, projectHistoryQuery } from "./message-history.js";
 import { z } from "zod";
 import { config } from "./config.js";
 import { pool } from "./db.js";
@@ -147,6 +148,11 @@ app.post("/v1/messages",asyncHandler(async(req,res)=>{
   res.status(202).json({messageId:job.id,status:job.status,duplicate:job.duplicate,note:"Accepted into queue; inbox delivery is not confirmed"});
   if(!job.duplicate)void processQueueBatch().catch(()=>console.error("Queue processing failed"));
 }));
+app.get("/v1/messages",asyncHandler(async(req,res)=>{
+  const filters=projectHistoryQuery.parse(req.query);
+  res.setHeader("Cache-Control","no-store");
+  res.json(await listMessageHistory(pool,{projectId:project(req).id},filters));
+}));
 app.get("/v1/messages/:id",asyncHandler(async(req,res)=>{
   const messageId=z.uuid().parse(req.params.id),p=project(req);
   const r=await pool.query(`SELECT id,template,recipient_mask,status,attempts,created_at,updated_at,failure_reason,provider_id
@@ -155,6 +161,7 @@ app.get("/v1/messages/:id",asyncHandler(async(req,res)=>{
   res.setHeader("Cache-Control","no-store");res.json({message:r.rows[0],note:"ACCEPTED means provider acceptance, not inbox delivery"});
 }));
 app.get("/v1/stats",asyncHandler(async(req,res)=>{
+  res.setHeader("Cache-Control","no-store");
   const r=await pool.query(`SELECT status,count(*)::int AS count FROM mail_messages WHERE project_id=$1 GROUP BY status`,[project(req).id]);
   res.json({statusCounts:r.rows});
 }));

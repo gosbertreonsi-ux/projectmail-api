@@ -77,10 +77,13 @@ All `/v1/*` routes require `Authorization: Bearer pmk_...` and are **server-to-s
 | `GET /v1/project` | Who am I? | Project slug/name |
 | `GET /v1/templates` | Built-in template names | List |
 | `POST /v1/messages` | `{to,template,data}` | `202` message id; status initially QUEUED |
+| `GET /v1/messages` | Optional `status`, `limit` (1–100), `offset` (0–10000) | Project-scoped masked history, `nextOffset` |
 | `GET /v1/messages/:id` | Status of own project's message only | Status, masked recipient, attempt count |
 | `GET /v1/stats` | Own project's message counts | Status counts |
 | `POST /v1/otp/issue` | `{email,appName,purpose}` | Challenge id, expiry, message id, never the OTP |
 | `POST /v1/otp/verify` | `{email,challengeId,purpose,code}` | `{verified:true/false}` |
+
+The MFA console includes a message history panel with project/status filtering and manual refresh. Its account-scoped `GET /console/messages` endpoint also accepts `projectId`; a different account’s projects return no rows. History never includes message bodies, OTPs, API keys or recipient hashes. Offset pages reflect live data and may shift when new messages arrive.
 
 Valid OTP purposes: `email_verification`, `password_reset`. A successful verification is a **one-time event**. The consuming app must update **its own** user verification flag after `verified:true` — the service cannot edit E-Shop or AskDocs users by itself.
 
