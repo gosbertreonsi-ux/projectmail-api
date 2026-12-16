@@ -15,3 +15,10 @@ test("dashboard uses safe text insertion and no browser token storage",()=>{
 test("dashboard browser script parses", () => {
   assert.doesNotThrow(() => new Script(consoleScript));
 });
+
+test("dashboard has message filters and clears one-time secrets on reset",()=>{
+  assert.ok(consolePage.includes('id="historyProject"'));
+  assert.ok(consolePage.includes('id="historyNext"'));
+  assert.ok(consoleScript.includes("historyRequest++"));
+  assert.ok(consoleScript.includes('"totpSecret","totpUri","recoveryOutput","invitationOutput"'));
+});

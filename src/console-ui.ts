@@ -43,6 +43,15 @@ export const consolePage = `<!doctype html>
   <section class="panel"><h2>Sending activity</h2><p>Message accepted by our server does not guarantee inbox delivery.</p>
     <ul id="statusList"></ul></section>
   <section class="panel"><h2>Projects</h2><ul id="projectList"></ul></section>
+  <section class="panel"><h2>Message history</h2><p>Masked recipient addresses only. Acceptance is not confirmed inbox delivery.</p>
+    <form id="historyFilters"><div class="historyFilters">
+      <label>Project<select id="historyProject"><option value="">All projects</option></select></label>
+      <label>Status<select id="historyStatus"><option value="">All statuses</option><option>QUEUED</option><option>PROCESSING</option><option>RETRY</option><option>ACCEPTED</option><option>FAILED</option><option>UNKNOWN</option></select></label>
+    </div><button type="submit">Refresh messages</button></form>
+    <p id="historyNotice" role="status"></p><ul id="historyList"></ul>
+    <button type="button" id="historyPrev" class="subtle" disabled>Previous</button>
+    <button type="button" id="historyNext" class="subtle" disabled>Next</button>
+  </section>
   <section class="panel"><h2>Sender domains</h2><ul id="domainList"></ul></section>
   <section class="panel hidden" id="operationsPanel">
     <h2>Platform mail operations</h2>
@@ -87,7 +96,7 @@ p{color:#bac7d8}.hidden{display:none!important}label{display:block;margin:18px 0
 input{display:block;width:100%;margin-top:6px;padding:11px;border-radius:8px;border:1px solid #64748b;background:#0e121b;color:#fff;font:inherit}
 button{padding:10px 15px;border-radius:9px;border:0;font:inherit;font-weight:700;cursor:pointer;background:#c2e4ff;color:#0b2333}
 button:hover{filter:brightness(.92)}.subtle{background:#334155;color:#fff}.dashHead{display:flex;justify-content:space-between;align-items:center;gap:16px}
-.metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}.metrics strong{display:block;font-size:2rem}.metrics small,.eyebrow,.footer{color:#9fb0c5}
+.historyFilters{display:grid;grid-template-columns:1fr 1fr;gap:16px}button:disabled{opacity:.5;cursor:not-allowed}#historyList li{overflow-wrap:anywhere}@media(max-width:640px){.historyFilters{grid-template-columns:1fr}}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}.metrics strong{display:block;font-size:2rem}.metrics small,.eyebrow,.footer{color:#9fb0c5}
 ul{padding-left:20px}li{padding:7px 0;border-bottom:1px solid #2d3a4f}li:last-child{border-bottom:0}
 .secret{background:#0f1c2d;overflow-wrap:anywhere;padding:14px;border-radius:7px;font-family:monospace;color:#d8f0ff}
 #totpUri{overflow-wrap:anywhere;font-size:12px}.footer{font-size:13px}.secret{white-space:pre-wrap;word-break:break-all}select{display:block;width:100%;margin-top:6px;padding:11px;border-radius:8px;border:1px solid #64748b;background:#0e121b;color:#fff;font:inherit}@media(max-width:640px){.metrics{grid-template-columns:1fr}.top small{display:none}.dashHead{align-items:start}}`;
@@ -96,6 +105,28 @@ const node=id=>document.getElementById(id);
 const show=(id,visible)=>node(id).classList.toggle("hidden",!visible);
 const status=message=>{node("status").textContent=message;};
 let loginChallenge=null;
+let historyOffset=0,historyNext=null,historyRequest=0;
+async function loadHistory(offset=0){
+ const requestId=++historyRequest;
+ const query=new URLSearchParams({limit:"25",offset:String(offset)});
+ if(node("historyProject").value)query.set("projectId",node("historyProject").value);
+ if(node("historyStatus").value)query.set("status",node("historyStatus").value);
+ node("historyPrev").disabled=true;node("historyNext").disabled=true;
+ node("historyList").replaceChildren();node("historyNotice").textContent="Loading messages…";
+ try{
+  const data=await request("/messages?"+query.toString());
+  if(requestId!==historyRequest)return;
+  historyOffset=data.offset;historyNext=data.nextOffset;
+  for(const m of data.messages)row(node("historyList"),m.project_slug+" · "+m.template+" · "+m.recipient_mask+" · "+m.status+" · "+m.attempts+" attempts · "+new Date(m.created_at).toLocaleString());
+  node("historyNotice").textContent=data.messages.length?"Showing "+(historyOffset+1)+"–"+(historyOffset+data.messages.length):"No matching messages";
+  node("historyPrev").disabled=historyOffset===0;node("historyNext").disabled=historyNext===null;
+ }catch(err){if(requestId===historyRequest)node("historyNotice").textContent=err.message;}
+}
+node("historyFilters").addEventListener("submit",e=>{e.preventDefault();void loadHistory(0)});
+node("historyProject").addEventListener("change",()=>{void loadHistory(0)});
+node("historyStatus").addEventListener("change",()=>{void loadHistory(0)});
+node("historyPrev").addEventListener("click",()=>{void loadHistory(Math.max(0,historyOffset-25))});
+node("historyNext").addEventListener("click",()=>{if(historyNext!==null)void loadHistory(historyNext)});
 async function request(path,body,headers={}){
  const init={method:body===undefined?"GET":"POST",credentials:"same-origin",
    headers:{"Content-Type":"application/json",...headers}};
@@ -133,8 +164,12 @@ async function dashboard(){
  node("projectList").replaceChildren();
  node("domainList").replaceChildren();
  node("statusList").replaceChildren();
- for(const p of projects.projects)
+ const picker=node("historyProject");picker.replaceChildren();
+ const all=document.createElement("option");all.value="";all.textContent="All projects";picker.appendChild(all);
+ for(const p of projects.projects){
    row(node("projectList"),p.display_name+" ("+p.slug+") · "+(p.active?"Active":"Disabled"));
+   const opt=document.createElement("option");opt.value=p.id;opt.textContent=p.display_name+" ("+p.slug+")";picker.appendChild(opt);
+ }
  for(const d of domains.domains)row(node("domainList"),d.domain+" · "+d.status);
  for(const s of activity.statuses)row(node("statusList"),s.status+": "+s.count);
  node("usageSummary").textContent="Past hour: "+usage.volume.last_hour+
@@ -172,10 +207,14 @@ async function dashboard(){
  if(!projects.projects.length)row(node("projectList"),"No projects provisioned");
  if(!domains.domains.length)row(node("domainList"),"No sender domains provisioned");
  show("loginView",false);show("mfaView",false);show("dashboard",true);
- status("");
+ status("");void loadHistory(0);
 }
 function reset(){
  loginChallenge=null;node("password").value="";node("otp").value="";
+ historyRequest++;historyOffset=0;historyNext=null;node("historyList").replaceChildren();node("historyNotice").textContent="";node("historyProject").replaceChildren();node("historyStatus").value="";
+ for(const id of ["totpSecret","totpUri","recoveryOutput","invitationOutput"])node(id).textContent="";
+ for(const id of ["recoveryOutput","invitationOutput"])show(id,false);
+ for(const id of ["recoveryOtp","acceptToken","inviteEmail"])node(id).value="";
  show("dashboard",false);show("mfaView",false);show("enrollView",false);
  show("loginView",true);status("");
 }
