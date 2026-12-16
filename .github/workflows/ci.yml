@@ -15,6 +15,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Validate local Docker Compose configuration
+        run: docker compose -f compose.yaml config --quiet
       - name: Validate unified Linux launch script
         run: bash -n deploy/selfhost/launch.sh
       - name: Validate self-hosted Docker Compose maintenance services

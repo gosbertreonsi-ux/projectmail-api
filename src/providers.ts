@@ -46,7 +46,7 @@ export async function deliver(msg:Delivery): Promise<string> {
       throw error;
     }finally{transport.close()}
   }
-  const smtp = nodemailer.createTransport({host:process.env.SMTP_HOST || "127.0.0.1",port:Number(process.env.SMTP_PORT||1025),secure:process.env.SMTP_SECURE==="true"});
+  const smtp = nodemailer.createTransport({host:process.env.SMTP_HOST || "127.0.0.1",port:Number(process.env.SMTP_PORT||1125),secure:process.env.SMTP_SECURE==="true"});
   const info=await smtp.sendMail({from:{name:config.mailFromName,address:msg.fromEmail ?? config.mailFromEmail},to:msg.to,subject:msg.subject,text:msg.text,
     ...(msg.messageId ? {messageId:rfcMessageId(msg.messageId,msg.fromEmail ?? config.mailFromEmail)} : {})});
   return info.messageId;

@@ -4,8 +4,8 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 if (-not (Test-Path ".env")) { Copy-Item .env.example .env; Write-Host "Edit .env with TWO independent random secrets before continuing."; exit 1 }
 docker compose up -d
 if ($LASTEXITCODE -ne 0) { throw "Docker compose failed" }
-npm.cmd install
-if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
+npm.cmd ci
+if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
 npm.cmd run test
 if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
 npm.cmd run build
