@@ -68,6 +68,7 @@ test("full console MFA/cookie/tenant isolation on disposable PostgreSQL",async t
  }
  const child=await launchServer();
  t.after(()=>{child.kill()});
+ const readiness=await fetch(base+"/ready");assert.equal(readiness.status,200);assert.deepEqual(await readiness.json(),{ready:true});
  const page=await fetch(base+"/console");
  assert.equal(page.status,200);
  assert.match(page.headers.get("content-security-policy")||"",/frame-ancestors 'none'/);

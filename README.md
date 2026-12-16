@@ -103,6 +103,8 @@ E-Shop already creates its own OTP challenge and verifies it internally. **Do no
 
 ## Brevo HTTPS delivery (hosted, instead of SMTP)
 
+See [Hosted internal pilot runbook](docs/HOSTED_PILOT_RUNBOOK.md) and the optional `render.yaml` Blueprint. No resources are created automatically by committing this file. Production startup and `/ready` verify the exact SQL migration ledger; migrations are always an explicit maintenance action.
+
 Create a Brevo account, register/verify the sender or domain, create a private transactional API key. Then set the server's environment:
 
 ```dotenv
