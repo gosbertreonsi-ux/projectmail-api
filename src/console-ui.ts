@@ -212,7 +212,7 @@ node("recoveryForm").addEventListener("submit",async e=>{
  e.preventDefault();status("Generating recovery codes...");
  try{
   const result=await authenticatedPost("/auth/recovery-codes",{totpCode:node("recoveryOtp").value});
-  oneTimeText(node("recoveryOutput"),result.codes.join("\n"));
+  oneTimeText(node("recoveryOutput"),result.codes.join("\\n"));
   node("recoveryOtp").value="";
   status("Save the displayed codes offline. They will not be shown again.");
  }catch(err){status(err.message)}
