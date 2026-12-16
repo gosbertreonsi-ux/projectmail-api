@@ -23,14 +23,13 @@ jobs:
         run: docker compose --env-file deploy/selfhost/stack.env.example -f deploy/selfhost/compose.yaml --profile maintenance config --quiet
       - name: Build production ProjectMail container image
         run: docker build -f deploy/selfhost/Dockerfile -t projectmail-rc:test .
-      - name: Package tested unified launch candidate
-        run: git archive --format=zip --output=ProjectMail-Unified-Launch-Candidate.zip HEAD
-      - name: Publish combined ZIP in GitHub Actions
-        uses: actions/upload-artifact@v4
-        with:
-          name: ProjectMail-Unified-Launch-Candidate
-          path: ProjectMail-Unified-Launch-Candidate.zip
-          retention-days: 14
+      - name: Parse Windows PowerShell validation script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/validate-release.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
 
   integration:
     runs-on: ubuntu-latest
@@ -68,3 +67,20 @@ jobs:
       - run: npm ci
       - run: npm run db:migrate
       - run: npm run test:integration
+
+  package-release:
+    runs-on: ubuntu-latest
+    needs: [test-and-build, integration]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package only after every required test passed
+        run: |
+          mkdir release
+          git archive --format=zip --output=release/ProjectMail-RC2.zip HEAD
+          git rev-parse HEAD > release/COMMIT.txt
+          (cd release && sha256sum ProjectMail-RC2.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProjectMail-RC2
+          path: release/
+          retention-days: 14
