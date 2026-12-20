@@ -12,28 +12,38 @@ export const consolePage = `<!doctype html>
 <header class="top"><span class="mark">✉</span><strong>ProjectMail</strong><small>Private customer console</small></header>
 <main>
 <section id="loginView" class="panel">
+  <small class="authStep">Step 1 of 2</small>
   <h1>Sign in</h1>
-  <p>Approved customer accounts only. A verification code from your authenticator is required.</p>
+  <p>Use your account details, then verify with an authenticator app.</p>
   <form id="loginForm">
     <label>Email<input id="email" type="email" autocomplete="username" required maxlength="254"></label>
     <label>Account slug<input id="accountSlug" required maxlength="40" pattern="[a-z][a-z0-9-]*"></label>
     <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
-    <button type="submit">Continue with password</button>
+    <button id="togglePassword" class="subtle" type="button" aria-controls="password">Show password</button>
+    <button id="continueLogin" type="submit" disabled>Continue</button>
   </form>
 </section>
 <section id="mfaView" class="panel hidden">
-  <h1>Authenticator verification</h1>
+  <small class="authStep">Step 2 of 2</small>
+  <h1 id="verifyTitle">Verify your sign-in</h1>
   <div id="enrollView" class="hidden">
-    <p>Set up your authenticator using this private secret. Keep it secure; it will not be displayed again.</p>
+    <p>In your authenticator app, add a time-based account named ProjectMail. Enter this private setup key and save the account.</p>
     <p class="secret" id="totpSecret"></p>
-    <p id="totpUri"></p>
+    <p id="totpUri" hidden></p>
   </div>
   <form id="mfaForm">
+    <p>Enter the six digits shown for ProjectMail in your authenticator app. The code changes every 30 seconds. You won’t receive an email or SMS.</p>
     <label>Six-digit code<input id="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
     <button type="submit">Verify and sign in</button>
   </form>
-  <p>Codes refresh every 30 seconds. Login challenges expire after five minutes.</p>
-  <button id="restart" class="subtle" type="button">Restart login</button>
+  <form id="recoverLogin" class="hidden">
+    <p>Enter one unused code you saved previously. This will sign you out of other sessions.</p>
+    <label>Recovery code<input id="savedCode" type="password" autocomplete="off" required maxlength="60" placeholder="pmr_…"></label>
+    <button type="submit">Use code and sign in</button>
+  </form>
+  <button id="switchMethod" class="subtle hidden" type="button">Use a recovery code</button>
+  <p id="expiry"></p>
+  <button id="restart" class="subtle" type="button">Back to sign in</button>
 </section>
 <section id="dashboard" class="hidden"><nav class="workspaceNav" aria-label="Workspace navigation"><strong>Workspace</strong><a href="#accountTitle">Overview</a><a href="#projectList">Projects</a><a href="#historyFilters">Messages</a><a href="#domainList">Sender domains</a><a href="#usageSummary">Usage &amp; limits</a><a href="#deliveryEvents">Delivery events</a><a href="#recoveryForm">Security</a></nav><div class="workspaceContent">
   <div class="dashHead"><div><p class="eyebrow">Authenticated</p><h1 id="accountTitle"></h1><p id="userInfo"></p></div>
@@ -90,7 +100,15 @@ export const consolePage = `<!doctype html>
 export const consoleStyles = `:root{color-scheme:light;font:15px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif;--accent:#6954df;--canvas:#f2f2f5;--ink:#24242c;--muted:#626270;--line:#e2e2ea}
 *{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink)}.top{display:flex;gap:12px;align-items:center;background:white;padding:16px max(20px,calc((100% - 1200px)/2));border-bottom:1px solid var(--line)}.top small{margin-left:auto;color:var(--muted)}.mark{border-radius:9px;background:var(--accent);color:white;padding:5px 11px}
 main{max-width:1240px;margin:32px auto;padding:0 24px}.panel{border:1px solid var(--line);border-radius:12px;padding:24px;margin:0;background:white;min-width:0}#loginView,#mfaView{max-width:440px;margin:64px auto 20px;padding:36px}h1{font-size:1.75rem;line-height:1.2;margin:0 0 12px;letter-spacing:-.035em}h2{font-size:1.05rem;margin:0 0 8px}p{color:var(--muted)}.hidden{display:none!important}label{display:block;margin:16px 0;font-size:.875rem;font-weight:600}
-input,select{display:block;width:100%;min-height:46px;margin-top:6px;padding:11px 12px;border-radius:7px;border:1px solid #ceced9;background:#fafafd;color:var(--ink);font:inherit}button{min-height:44px;padding:10px 16px;border-radius:7px;border:1px solid transparent;font:inherit;font-weight:600;cursor:pointer;background:var(--accent);color:white;transition:background .15s}button:hover{background:#5541c6}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8c7af2;outline-offset:2px}.subtle{background:white;color:var(--accent);border-color:#c9c1f5}.subtle:hover{background:#efedff}#loginForm button,#mfaForm button{width:100%}#dashboard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.dashHead,.metrics,.footer,#dashboard>.panel:has(#historyList){grid-column:1/-1}.dashHead{display:flex;justify-content:space-between;align-items:center;gap:16px}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}.metrics strong{display:block;font-size:2rem;color:var(--accent)}.metrics small,.eyebrow,.footer{color:var(--muted)}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.12em}.historyFilters{display:grid;grid-template-columns:1fr 1fr;gap:16px}ul{list-style:none;padding:0;margin:12px 0}li{padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}li:last-child{border-bottom:0}.secret{background:#f1eeff;overflow-wrap:anywhere;padding:14px;border-radius:7px;font-family:monospace;color:#382b86;white-space:pre-wrap;word-break:break-all}#totpUri{overflow-wrap:anywhere;font-size:12px}.footer{font-size:13px}#status:not(:empty){max-width:600px;margin:16px auto;padding:12px;background:white;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}#historyPrev,#historyNext{margin-top:8px}@media(max-width:700px){main{padding:0 14px;margin:20px auto}#dashboard,.historyFilters,.metrics{grid-template-columns:1fr}.top small{display:none}.dashHead{align-items:start}.panel{padding:18px}#loginView,#mfaView{margin:28px auto;padding:24px}}@media(prefers-reduced-motion:reduce){button{transition:none}}#dashboard{grid-template-columns:210px minmax(0,1fr);align-items:start;gap:20px}.workspaceNav{position:sticky;top:20px;display:flex;flex-direction:column;gap:5px;background:white;border:1px solid var(--line);border-radius:12px;padding:16px}.workspaceNav strong{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:8px}.workspaceNav a{display:block;padding:11px 12px;border-radius:7px;color:var(--ink);text-decoration:none;font-weight:500}.workspaceNav a:hover,.workspaceNav a:focus-visible{background:#efedff;color:var(--accent)}.workspaceNav a:focus-visible{outline:2px solid var(--accent)}.workspaceContent{min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.workspaceContent>.panel:has(#historyList){grid-column:1/-1}#projectList{display:grid;gap:8px}#projectList li{border:1px solid var(--line);border-radius:8px;background:#fafafd}#historyList li{background:#fafafd;border-radius:6px;margin:5px 0}#dashboard [id]{scroll-margin-top:20px}@media(max-width:850px){#dashboard{grid-template-columns:1fr}.workspaceNav{position:static;flex-direction:row;overflow-x:auto;align-items:center}.workspaceNav a{white-space:nowrap}.workspaceNav strong{display:none}}@media(max-width:700px){.workspaceContent{grid-template-columns:1fr}}#historyList .messageRow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,160px);gap:14px;align-items:center;padding:14px;border:1px solid var(--line)}.messageRow strong,.messageRow small{display:block;overflow-wrap:anywhere}.messageRow small{color:var(--muted);font-size:12px}.messageState{font-size:11px;font-weight:600;border-radius:5px;padding:5px 8px;background:#eeebff;color:#4936a5}.messageState[data-state="FAILED"]{background:#fce8e8;color:#9b2424}.messageState[data-state="ACCEPTED"]{background:#e7f2eb;color:#245c3c}.messageState[data-state="UNKNOWN"]{background:#f4ecd9;color:#76561a}.messageTime{text-align:right}@media(max-width:700px){#historyList .messageRow{grid-template-columns:minmax(0,1fr) auto;gap:8px}.messageTime{grid-column:1/-1;text-align:left}}#projectList .projectCard{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:14px;align-items:center} .projectCard strong{grid-column:1/-1}.projectCard small{color:var(--muted);overflow-wrap:anywhere}.projectCard button{grid-column:1/-1;width:100%}.projectCard .messageState{justify-self:end}`;
+input,select{display:block;width:100%;min-height:46px;margin-top:6px;padding:11px 12px;border-radius:7px;border:1px solid #ceced9;background:#fafafd;color:var(--ink);font:inherit}button{min-height:44px;padding:10px 16px;border-radius:7px;border:1px solid transparent;font:inherit;font-weight:600;cursor:pointer;background:var(--accent);color:white;transition:background .15s}button:hover{background:#5541c6}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8c7af2;outline-offset:2px}.subtle{background:white;color:var(--accent);border-color:#c9c1f5}.subtle:hover{background:#efedff}#loginForm button,#mfaForm button{width:100%}#dashboard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.dashHead,.metrics,.footer,#dashboard>.panel:has(#historyList){grid-column:1/-1}.dashHead{display:flex;justify-content:space-between;align-items:center;gap:16px}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px}.metrics strong{display:block;font-size:2rem;color:var(--accent)}.metrics small,.eyebrow,.footer{color:var(--muted)}.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.12em}.historyFilters{display:grid;grid-template-columns:1fr 1fr;gap:16px}ul{list-style:none;padding:0;margin:12px 0}li{padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}li:last-child{border-bottom:0}.secret{background:#f1eeff;overflow-wrap:anywhere;padding:14px;border-radius:7px;font-family:monospace;color:#382b86;white-space:pre-wrap;word-break:break-all}#totpUri{overflow-wrap:anywhere;font-size:12px}.footer{font-size:13px}#status:not(:empty){max-width:600px;margin:16px auto;padding:12px;background:white;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}#historyPrev,#historyNext{margin-top:8px}@media(max-width:700px){main{padding:0 14px;margin:20px auto}#dashboard,.historyFilters,.metrics{grid-template-columns:1fr}.top small{display:none}.dashHead{align-items:start}.panel{padding:18px}#loginView,#mfaView{margin:28px auto;padding:24px}}@media(prefers-reduced-motion:reduce){button{transition:none}}#dashboard{grid-template-columns:210px minmax(0,1fr);align-items:start;gap:20px}.workspaceNav{position:sticky;top:20px;display:flex;flex-direction:column;gap:5px;background:white;border:1px solid var(--line);border-radius:12px;padding:16px}.workspaceNav strong{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:8px}.workspaceNav a{display:block;padding:11px 12px;border-radius:7px;color:var(--ink);text-decoration:none;font-weight:500}.workspaceNav a:hover,.workspaceNav a:focus-visible{background:#efedff;color:var(--accent)}.workspaceNav a:focus-visible{outline:2px solid var(--accent)}.workspaceContent{min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.workspaceContent>.panel:has(#historyList){grid-column:1/-1}#projectList{display:grid;gap:8px}#projectList li{border:1px solid var(--line);border-radius:8px;background:#fafafd}#historyList li{background:#fafafd;border-radius:6px;margin:5px 0}#dashboard [id]{scroll-margin-top:20px}@media(max-width:850px){#dashboard{grid-template-columns:1fr}.workspaceNav{position:static;flex-direction:row;overflow-x:auto;align-items:center}.workspaceNav a{white-space:nowrap}.workspaceNav strong{display:none}}@media(max-width:700px){.workspaceContent{grid-template-columns:1fr}}#historyList .messageRow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,160px);gap:14px;align-items:center;padding:14px;border:1px solid var(--line)}.messageRow strong,.messageRow small{display:block;overflow-wrap:anywhere}.messageRow small{color:var(--muted);font-size:12px}.messageState{font-size:11px;font-weight:600;border-radius:5px;padding:5px 8px;background:#eeebff;color:#4936a5}.messageState[data-state="FAILED"]{background:#fce8e8;color:#9b2424}.messageState[data-state="ACCEPTED"]{background:#e7f2eb;color:#245c3c}.messageState[data-state="UNKNOWN"]{background:#f4ecd9;color:#76561a}.messageTime{text-align:right}@media(max-width:700px){#historyList .messageRow{grid-template-columns:minmax(0,1fr) auto;gap:8px}.messageTime{grid-column:1/-1;text-align:left}}#projectList .projectCard{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:14px;align-items:center} .projectCard strong{grid-column:1/-1}.projectCard small{color:var(--muted);overflow-wrap:anywhere}.projectCard button{grid-column:1/-1;width:100%}.projectCard .messageState{justify-self:end}
+.authStep{display:block;color:#5740be;font-weight:700;margin-bottom:8px}
+#loginView button,#mfaView button{width:100%;margin-top:8px}
+#loginForm label:last-of-type{margin-bottom:0}
+#loginForm #togglePassword{display:block;width:auto;margin:0 0 4px auto;padding:0 4px;border:none;color:#5740be}
+#otp{font-size:1.25rem;letter-spacing:.35em;text-align:center}
+#expiry{font-size:.875rem;text-align:center;margin:16px 0 0;font-variant-numeric:tabular-nums}
+@media(max-width:540px){#loginView,#mfaView{padding:20px;margin:20px auto}#loginView input,#savedCode{font-size:16px}}
+`;
 export const consoleScript = `"use strict";
 const node=id=>document.getElementById(id);
 const show=(id,visible)=>node(id).classList.toggle("hidden",!visible);
@@ -220,7 +238,8 @@ async function dashboard(){
  status("");void loadHistory(0);
 }
 function reset(){
- loginChallenge=null;node("password").value="";node("otp").value="";
+ clearAuth();
+ node("continueLogin").disabled=false;
  historyRequest++;historyOffset=0;historyNext=null;node("historyList").replaceChildren();node("historyNotice").textContent="";node("historyProject").replaceChildren();node("historyStatus").value="";
  for(const id of ["totpSecret","totpUri","recoveryOutput","invitationOutput"])node(id).textContent="";
  for(const id of ["recoveryOutput","invitationOutput"])show(id,false);
@@ -228,8 +247,47 @@ function reset(){
  show("dashboard",false);show("mfaView",false);show("enrollView",false);
  show("loginView",true);status("");
 }
+let expiryTimer,deadline=0,enrolling=false,recovering=false,verifying=false;
+function revealPassword(visible){
+ node("password").type=visible?"text":"password";
+ node("togglePassword").textContent=visible?"Hide password":"Show password";
+}
+node("togglePassword").addEventListener("click",()=>revealPassword(node("password").type==="password"));
+function clearAuth(){
+ clearInterval(expiryTimer);
+ loginChallenge=null;enrolling=false;recovering=false;
+ revealPassword(false);
+ for(const id of ["password","otp","savedCode"])node(id).value="";
+ node("totpSecret").textContent="";
+ node("expiry").textContent="";
+}
+function updateExpiry(){
+ const left=Math.ceil((deadline-Date.now())/1000);
+ if(left<=0){
+   clearInterval(expiryTimer);
+   node("totpSecret").textContent="";
+   if(!verifying){reset();status("Sign-in expired. Enter your password again.");}
+   return false;
+ }
+ node("expiry").textContent="Sign-in expires in "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+ return true;
+}
+function selectMethod(useRecovery){
+ recovering=useRecovery && !enrolling;
+ node("otp").value="";node("savedCode").value="";
+ node("verifyTitle").textContent=enrolling?"Set up your authenticator":recovering?"Use a recovery code":"Verify your sign-in";
+ show("enrollView",enrolling);
+ show("switchMethod",!enrolling);
+ show("recoverLogin",recovering);show("mfaForm",!recovering);
+ node("switchMethod").textContent=recovering?"Use authenticator app":"Use a recovery code";
+ status("");node(recovering?"savedCode":"otp").focus();
+}
+node("switchMethod").addEventListener("click",()=>selectMethod(!recovering));
 node("loginForm").addEventListener("submit",async e=>{
- e.preventDefault();status("Checking credentials...");
+ e.preventDefault();
+ if(node("continueLogin").disabled)return;
+ node("continueLogin").disabled=true;status("Checking credentials…");
+ revealPassword(false);
  try{
    const data=await request("/auth/login",{
      email:node("email").value,accountSlug:node("accountSlug").value,
@@ -237,26 +295,47 @@ node("loginForm").addEventListener("submit",async e=>{
    });
    node("password").value="";
    loginChallenge=data.challenge;
-   show("loginView",false);show("mfaView",true);
-   if(data.enrollmentRequired){
+   deadline=Date.now()+data.expiresInSeconds*1000;
+   enrolling=data.enrollmentRequired;
+   if(enrolling){
      const enrolled=await request("/auth/mfa/enroll",{challenge:loginChallenge});
      node("totpSecret").textContent=enrolled.secret;
-     node("totpUri").textContent=enrolled.uri;
-     show("enrollView",true);
-   } else {
-     show("enrollView",false);
    }
-   status("Enter a six-digit authenticator code.");
- }catch(err){status(err.message);}
+   if(!updateExpiry())return;
+   expiryTimer=setInterval(updateExpiry,1000);
+   show("loginView",false);show("mfaView",true);
+   selectMethod(false);
+ }catch(err){reset();status(err.message);}
 });
-node("mfaForm").addEventListener("submit",async e=>{
- e.preventDefault();status("Verifying authenticator...");
+async function verifyLogin(e){
+ e.preventDefault();
+ if(verifying||!loginChallenge||!updateExpiry())return;
+ const input=node(recovering?"savedCode":"otp");
+ const code=input.value.trim();input.value="";
+ if(recovering && !/^pmr_[0-9a-f]{40}$/.test(code)){
+   status("Paste the complete recovery code beginning with pmr_.");input.focus();return;
+ }
+ verifying=true;
+ const buttons=node("mfaView").querySelectorAll("button");
+ buttons.forEach(button=>button.disabled=true);
+ status("Verifying…");
  try{
-   await request("/auth/mfa/verify",{challenge:loginChallenge,code:node("otp").value});
-   node("otp").value="";node("totpSecret").textContent="";node("totpUri").textContent="";
-   loginChallenge=null;await dashboard();
- }catch(err){status(err.message);}
-});
+   const challenge=loginChallenge;
+   if(recovering)await request("/auth/mfa/recover",{challenge,recoveryCode:code});
+   else await request("/auth/mfa/verify",{challenge,code});
+   clearAuth();show("mfaView",false);
+   await dashboard();
+ }catch(err){
+   if(loginChallenge){status(err.message);input.focus();}
+   else {reset();status("Signed in, but the dashboard failed to load. Refresh to retry.");}
+ }finally{
+   verifying=false;
+   buttons.forEach(button=>button.disabled=false);
+   if(loginChallenge)updateExpiry();
+ }
+}
+node("mfaForm").addEventListener("submit",verifyLogin);
+node("recoverLogin").addEventListener("submit",verifyLogin);
 node("recoveryForm").addEventListener("submit",async e=>{
  e.preventDefault();status("Generating recovery codes...");
  try{
