@@ -507,7 +507,7 @@ router.get("/usage",async(req,res,next)=>{
       count(*) FILTER(WHERE m.created_at>now()-interval '24 hours')::int AS last_day
      FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
      WHERE pr.account_id=$1`,[p.accountId]),
-   pool.query(`SELECT date_trunc('day',m.created_at AT TIME ZONE 'UTC')::date AS day,
+   pool.query(`SELECT date_trunc('day',m.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS day,
       count(*)::int AS count
      FROM mail_messages m JOIN mail_projects pr ON pr.id=m.project_id
      WHERE pr.account_id=$1 AND m.created_at>=now()-($2::int*interval '1 day')
