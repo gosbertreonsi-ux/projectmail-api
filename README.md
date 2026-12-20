@@ -4,6 +4,43 @@
 
 For the current deployment procedure and production gates, see [Unified Launch Runbook](docs/UNIFIED_LAUNCH_RUNBOOK.md). Public customer sending is disabled by default; live production delivery is not yet certified.
 
+## System architecture
+
+```mermaid
+flowchart LR
+    Apps[Application backends] --> API[ProjectMail API]
+    Console[MFA operator console] --> API
+    API --> DB[(PostgreSQL)]
+    DB --> Worker[Queue worker]
+    Worker --> SMTP[SMTP / Mailpit]
+    Worker --> HTTPS[Brevo HTTPS]
+```
+
+## Message request flow
+
+```mermaid
+flowchart TD
+    R[Authenticated message request] --> V[Validate project, quota and idempotency]
+    V --> Q[Encrypt and enqueue]
+    Q --> W[Worker claims message]
+    W --> P[Delivery provider]
+    P -->|Accepted| A[ACCEPTED]
+    P -->|Explicit temporary rejection| T[Bounded retry]
+    P -->|Ambiguous outcome| U[UNKNOWN / reconcile]
+    P -->|Permanent rejection| F[Failure]
+```
+
+## Repository navigation
+
+- [src/sdk/projectmail.ts](src/sdk/projectmail.ts) — integration SDK.
+- [examples/](examples/) — application integration examples.
+- [docs/](docs/) — release and operational runbooks.
+- [scripts/](scripts/) — local startup and validation tooling.
+
+## Preview and deployment status
+
+Local API: [health](http://localhost:4004/health). Local email preview: [Mailpit](http://localhost:8125). No verified public production URL or genuine console screenshot is supplied in this review. External sending remains subject to the release gates below.
+
 ## What you get
 
 - One independent Node.js + TypeScript service; PostgreSQL tables isolated from E-Shop.
