@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "./config.js";
 import { pool } from "./db.js";
 import { checkSchema } from "./schema-readiness.js";
-import { freshId, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issueCode, codeHash, equalDigest, requestHash, bearerProjectKey } from "./security.js";
+import { freshId, randomProjectKey, keyHash, normalizedEmail, maskedEmail, fingerprint, seal, issueCode, codeHash, equalDigest, requestHash, bearerProjectKey } from "./security.js";
 import { renderTemplate, templates, TemplateInputError, type Template } from "./templates.js";
 import { processQueueBatch, startQueueWorker } from "./queue.js";
 import type { PoolClient } from "pg";
@@ -242,6 +242,34 @@ if(process.env.NODE_ENV==="production"){
     await pool.end();
     process.exit(1);
   }
+}
+// Operator-requested, single-recipient smoke test. No public trigger or reusable API key.
+async function pilotSelfTest(testId:string){
+  if(!/^[a-f0-9]{32}$/.test(testId))throw Error("Invalid pilot test ID");
+  const db=await pool.connect();
+  try{
+    await db.query("BEGIN");
+    await db.query(`INSERT INTO mail_projects(id,slug,display_name,api_key_hash,account_id)
+      SELECT $1,'pilot-delivery-check','Pilot delivery check',$2,id FROM mail_accounts
+      WHERE status='internal' AND slug='projectmail-internal'
+      ON CONFLICT(slug) DO NOTHING RETURNING id`,[freshId(),keyHash(randomProjectKey())]);
+    const project=await db.query(`SELECT p.id FROM mail_projects p JOIN mail_accounts a ON a.id=p.account_id
+      WHERE p.slug='pilot-delivery-check' AND a.slug='projectmail-internal' AND a.status='internal'
+      AND p.sender_email IS NULL AND p.active=true FOR UPDATE OF p`);
+    if(project.rowCount!==1)throw Error("No internal test project");
+    const projectId=project.rows[0].id;
+    const idempotencyKey="pilot-test-"+testId;
+    const email=normalizedEmail(config.mailFromEmail);
+    const subject="ProjectMail delivery test";
+    const text="This is the requested ProjectMail pilot delivery check. No action is needed.";
+    await queueMessage(db,{projectId,idempotencyKey,email,subject,text,template:"custom_text",
+      digest:requestHash(config.otpPepper,{email,subject,text})});
+    await db.query("COMMIT");
+  }catch(error){await db.query("ROLLBACK");throw error}
+  finally{db.release()}
+}
+if(process.env.PROJECTMAIL_HOSTED_PILOT==="true" && process.env.PROJECTMAIL_PILOT_TEST_ID){
+  await pilotSelfTest(process.env.PROJECTMAIL_PILOT_TEST_ID).catch(()=>console.error("Pilot self-test could not be queued"));
 }
 startQueueWorker();
 startMtaEvidenceWorker();

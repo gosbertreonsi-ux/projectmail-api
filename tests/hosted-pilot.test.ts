@@ -27,3 +27,19 @@ test("schema gate requires every exact migration checksum",async()=>{
  assert.equal(schemaMatches(expected,[...expected,{script:"extra.sql",checksum:"x"}]),false);
  assert.equal(schemaMatches(expected,expected.map((e,i)=>i===0?{...e,checksum:"0".repeat(64)}:e)),false);
 });
+
+test("hosted console requires an independent key and an exact HTTPS origin",()=>{
+ const enabled={...valid,PROJECTMAIL_ENABLE_CONSOLE_AUTH:"true",
+   CONSOLE_PUBLIC_ORIGIN:"https://pilot.invalid",RENDER_EXTERNAL_URL:"https://pilot.invalid",
+   CONSOLE_MFA_ENCRYPTION_KEY_BASE64:Buffer.alloc(32,9).toString("base64")};
+ assert.deepEqual(hostedPilotErrors(enabled),[]);
+ for(const change of [
+  {CONSOLE_MFA_ENCRYPTION_KEY_BASE64:""},
+  {CONSOLE_MFA_ENCRYPTION_KEY_BASE64:valid.MAIL_ENCRYPTION_KEY_BASE64},
+  {CONSOLE_PUBLIC_ORIGIN:"http://pilot.invalid",RENDER_EXTERNAL_URL:undefined},
+  {CONSOLE_PUBLIC_ORIGIN:"https://pilot.invalid/console"},
+  {CONSOLE_PUBLIC_ORIGIN:"https://other.invalid"},
+  {PROJECTMAIL_ENABLE_CONSOLE_AUTH:"yes"},
+  {PROJECTMAIL_ALLOW_EXTERNAL_SENDING:"true"}
+ ])assert.ok(hostedPilotErrors({...enabled,...change}).length>0);
+});

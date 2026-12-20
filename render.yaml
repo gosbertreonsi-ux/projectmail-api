@@ -18,8 +18,9 @@ services:
         value: brevo
       - key: PROJECTMAIL_ALLOW_EXTERNAL_SENDING
         value: 'false'
+      # Console settings are managed privately per service after initial provisioning.
       - key: PROJECTMAIL_ENABLE_CONSOLE_AUTH
-        value: 'false'
+        sync: false
       - key: PROJECTMAIL_MTA_EVENTS_ENABLED
         value: 'false'
       - key: PROJECTMAIL_MIGRATION_APPROVED
