@@ -59,12 +59,12 @@ export const consolePage = `<!doctype html>
   <p id="expiry"></p>
   <button id="restart" class="subtle" type="button">Back to sign in</button>
 </section>
-<section id="dashboard" class="hidden"><nav class="workspaceNav" aria-label="Workspace navigation"><strong>Workspace</strong><a href="#accountTitle">Overview</a><a href="#projectList">Projects</a><a href="#historyFilters">Messages</a><a href="#templates">Templates &amp; OTP</a><a href="#domainList">Sender domains</a><a href="#usageSummary">Usage &amp; limits</a><a href="#deliveryEvents">Delivery events</a><a href="#recoveryForm">Security</a></nav><div class="workspaceContent">
+<section id="dashboard" class="hidden"><nav class="workspaceNav" aria-label="Workspace navigation"><strong>Workspace</strong><a href="#accountTitle">Overview</a><a href="#projectList">Projects</a><a href="#historyFilters">Messages</a><a href="#templates">Templates &amp; OTP</a><a href="#domainList">Sender domains</a><a href="#analytics">Analytics</a><a href="#deliveryEvents">Delivery events</a><a href="#settings">Settings</a><a href="#recoveryForm">Security</a></nav><div class="workspaceContent">
   <div class="dashHead"><div><p class="eyebrow">Authenticated</p><h1 id="accountTitle"></h1><p id="userInfo"></p></div>
     <button id="logout" class="subtle">Sign out</button></div>
   <div class="metrics"><div class="panel"><small>Projects</small><strong id="projectCount">—</strong></div>
     <div class="panel"><small>Verified sender domains</small><strong id="domainCount">—</strong></div></div>
-  <section class="panel"><h2>Sending activity</h2><p>Message accepted by our server does not guarantee inbox delivery.</p>
+  <section class="panel"><h2>Message status · all time</h2><p>Message accepted by our server does not guarantee inbox delivery.</p>
     <ul id="statusList"></ul></section>
   <section class="panel"><h2>Projects</h2><label>Find a project<input id="projectSearch" type="search" maxlength="100" placeholder="Search name or slug"></label><ul id="projectList"></ul></section>
   <section class="panel" id="templates" aria-labelledby="templateTitle">
@@ -118,10 +118,34 @@ export const consolePage = `<!doctype html>
     <h2>Platform mail operations</h2>
     <p id="operationsStatus">Monitoring unavailable until authorized</p>
   </section>
-  <section class="panel"><h2>Customer usage & limits</h2>
-    <p id="usageSummary">Loading usage…</p><p id="usagePolicy"></p>
-    <ul id="usageDaily"></ul></section>
+  <section class="panel" id="analytics">
+    <div class="reportHead"><h2>Analytics</h2>
+      <label>Period<select id="usageRange"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
+      <button id="refreshUsage" class="subtle" type="button">Refresh</button>
+    </div>
+    <p id="usageNotice" role="status"></p>
+    <div id="usageReport" class="hidden">
+      <div id="usageSummary">
+        <div><small id="periodLabel"></small><strong id="periodTotal"></strong></div>
+        <div><small>Past hour</small><strong id="hourVolume"></strong></div>
+        <div><small>Past 24 hours</small><strong id="dayVolume"></strong></div>
+        <div><small>Suppressed recipients</small><strong id="suppressedCount"></strong></div>
+      </div>
+      <div class="reportGrid">
+        <div><h3>Messages by day</h3><small>Active days in UTC · newest first</small>
+          <ul id="usageDaily" tabindex="0" aria-label="Daily message counts"></ul></div>
+        <div><h3>Delivery events</h3><small>A message can have multiple events.</small>
+          <ul id="eventCounts"></ul></div>
+      </div>
+      <h3>Sending limits</h3><p id="usagePolicy"></p>
+    </div>
+  </section>
   <section class="panel"><h2>Recent delivery events</h2><p>Submitted means accepted by our SMTP server, not delivered to an inbox.</p><ul id="deliveryEvents"></ul></section>
+  <section class="panel" id="settings"><h2>Account settings</h2>
+    <dl><dt>Account slug</dt><dd id="settingsSlug"></dd><dt>Signed in as</dt><dd id="settingsEmail"></dd><dt>Role</dt><dd id="settingsRole"></dd></dl>
+    <label>Display times<select id="timeMode"><option value="local">Device time</option><option value="utc">UTC</option></select></label>
+    <small>Applies to messages, delivery events and audit history until you reload or sign out.</small>
+  </section>
   <section class="panel"><h2>Secure MFA recovery codes</h2>
     <p>Use a fresh six-digit authenticator code to generate ten one-use recovery codes. Save them offline. Existing unused codes will be invalidated.</p>
     <form id="recoveryForm"><label>Current authenticator code<input id="recoveryOtp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
@@ -168,6 +192,25 @@ input,select{display:block;width:100%;min-height:46px;margin-top:6px;padding:11p
 .emailSample code{color:var(--muted)}
 #templateExamples summary{cursor:pointer;color:#5740be;font-weight:600;padding:10px 0}
 @media(max-width:720px){.templateGrid{grid-template-columns:minmax(0,1fr);gap:12px}}
+
+#analytics{grid-column:1/-1}
+#analytics,#settings{scroll-margin-top:80px}
+.reportHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.reportHead h2{margin:0 auto 0 0}
+.reportHead label{margin:0;display:flex;align-items:center;gap:8px}
+.reportHead select{margin:0;width:auto}
+#usageSummary,.reportGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+#usageSummary>div{padding:14px;background:#f7f6fd;border-radius:9px;overflow-wrap:anywhere}
+#usageSummary strong{display:block;color:#5740be;font-size:1.5rem;font-variant-numeric:tabular-nums}
+.reportGrid{grid-template-columns:3fr 2fr;gap:24px}
+#analytics h3{font-size:1rem;margin:20px 0 4px}
+#analytics small,#settings dt,#settings small{color:var(--muted)}
+#usageDaily,#eventCounts{max-height:260px;overflow:auto;font-variant-numeric:tabular-nums}
+#usageDaily li,#eventCounts li{display:flex;align-items:center;gap:12px;padding:9px 0}
+#usageDaily progress{flex:1;width:0;height:12px;accent-color:var(--accent)}
+#eventCounts li{justify-content:space-between}
+#settings dd{margin:0 0 12px;overflow-wrap:anywhere;font-weight:600}
+@media(max-width:800px){#usageSummary{grid-template-columns:repeat(2,minmax(0,1fr))}.reportGrid{grid-template-columns:minmax(0,1fr);gap:0}}
 `;
 export const consoleScript = `"use strict";
 const node=id=>document.getElementById(id);
@@ -216,7 +259,7 @@ async function loadHistory(offset=0){
    const state=document.createElement("span");state.className="messageState";
    state.dataset.state=String(m.status);state.textContent=m.status;
    const time=document.createElement("small");time.className="messageTime";
-   time.textContent=new Date(m.created_at).toLocaleString()+" · "+m.attempts+" attempts";
+   time.append(timestamp(m.created_at)," · "+m.attempts+" attempts");
    item.append(detail,state,time);node("historyList").appendChild(item);
   }
   node("historyNotice").textContent=data.messages.length?"Showing "+(historyOffset+1)+"–"+(historyOffset+data.messages.length):"No matching messages";
@@ -255,10 +298,75 @@ function oneTimeText(element,text){
  element.classList.remove("hidden");
 }
 node("projectSearch").addEventListener("input",()=>{const q=node("projectSearch").value.trim().toLowerCase();for(const card of node("projectList").querySelectorAll(".projectCard"))card.classList.toggle("hidden",!card.textContent.toLowerCase().includes(q));});
+let usageRequest=0;
+function renderUsage(usage){
+ const {daily,volume,policy,deliveryEvents,periodDays}=usage;
+ const total=daily.reduce((sum,d)=>sum+d.count,0);
+ const peak=Math.max(1,...daily.map(d=>d.count));
+ node("periodLabel").textContent="Messages · "+periodDays+" days";
+ node("periodTotal").textContent=total.toLocaleString();
+ node("hourVolume").textContent=volume.last_hour.toLocaleString();
+ node("dayVolume").textContent=volume.last_day.toLocaleString();
+ node("suppressedCount").textContent=usage.suppressedRecipientCount.toLocaleString();
+ node("usagePolicy").textContent=policy ?
+   (policy.paused?"Paused":"Active")+" · "+policy.hourly_limit+"/hour · "+policy.daily_limit+
+   "/day · "+policy.recipient_hourly_limit+"/hour per recipient":"No account policy configured.";
+ const days=node("usageDaily"),events=node("eventCounts");
+ days.replaceChildren();events.replaceChildren();
+ days.scrollTop=events.scrollTop=0;
+ for(const d of [...daily].reverse()){
+   const item=document.createElement("li"),bar=document.createElement("progress");
+   const date=d.day.slice(0,10);
+   bar.max=peak;bar.value=d.count;
+   bar.setAttribute("aria-hidden","true");
+   item.append(date,bar,d.count.toLocaleString());days.appendChild(item);
+ }
+ if(!daily.length)row(days,"No messages in this period.");
+ for(const event of deliveryEvents){
+   const item=document.createElement("li"),count=document.createElement("strong");
+   count.textContent=event.count.toLocaleString();
+   item.append(event.kind,count);events.appendChild(item);
+ }
+ if(!deliveryEvents.length)row(events,"No delivery events in this period.");
+}
+async function loadUsage(){
+ const version=++usageRequest;
+ const days=node("usageRange").value==="30"?30:7;
+ show("usageReport",false);
+ node("usageNotice").textContent="Loading analytics…";
+ node("refreshUsage").disabled=true;
+ try{
+   const usage=await request("/usage?days="+days);
+   if(version!==usageRequest)return;
+   renderUsage(usage);
+   show("usageReport",true);
+   node("usageNotice").textContent="";
+ }catch(err){
+   if(version===usageRequest)node("usageNotice").textContent="Analytics unavailable. Select Refresh to retry.";
+ }finally{
+   if(version===usageRequest)node("refreshUsage").disabled=false;
+ }
+}
+node("usageRange").addEventListener("change",loadUsage);
+node("refreshUsage").addEventListener("click",loadUsage);
+function updateTime(el){
+ const date=new Date(el.dateTime);
+ el.textContent=node("timeMode").value==="utc"?date.toLocaleString(undefined,{timeZone:"UTC"})+" UTC":date.toLocaleString();
+}
+function timestamp(value){
+ const el=document.createElement("time");
+ el.dateTime=value;updateTime(el);return el;
+}
+node("timeMode").addEventListener("change",()=>node("dashboard").querySelectorAll("time").forEach(updateTime));
+function eventRow(list,label,value,suffix=""){
+ const item=document.createElement("li");
+ item.append(label+" · ",timestamp(value),suffix);
+ list.appendChild(item);
+}
 async function dashboard(){
  node("projectSearch").value="";
- const [user,projects,domains,activity,events,usage]=await Promise.all([
-   request("/me"),request("/projects"),request("/domains"),request("/summary"),request("/events"),request("/usage?days=7")
+ const [user,projects,domains,activity,events]=await Promise.all([
+   request("/me"),request("/projects"),request("/domains"),request("/summary"),request("/events")
  ]);
  node("accountTitle").textContent=user.account.name;
  node("userInfo").textContent=user.user.email+" · "+user.user.role;
@@ -281,18 +389,11 @@ async function dashboard(){
  }
  for(const d of domains.domains)row(node("domainList"),d.domain+" · "+d.status);
  for(const s of activity.statuses)row(node("statusList"),s.status+": "+s.count);
- node("usageSummary").textContent="Past hour: "+usage.volume.last_hour+
-    " · Past 24 hours: "+usage.volume.last_day+
-    " · Suppressed recipients: "+usage.suppressedRecipientCount;
- node("usagePolicy").textContent=usage.policy ?
-    "Account quota: "+usage.policy.hourly_limit+"/hour, "+usage.policy.daily_limit+
-    "/day · Recipient cap: "+usage.policy.recipient_hourly_limit+"/hour · "+
-    (usage.policy.paused?"PAUSED":"Active"): "No sending policy";
- node("usageDaily").replaceChildren();
- for(const day of usage.daily)row(node("usageDaily"),day.day+" · "+day.count+" messages queued");
- if(!usage.daily.length)row(node("usageDaily"),"No recent usage");
+ node("settingsSlug").textContent=user.account.slug;
+ node("settingsEmail").textContent=user.user.email;
+ node("settingsRole").textContent=user.user.role;
  node("deliveryEvents").replaceChildren();
- for(const e of events.events)row(node("deliveryEvents"),e.kind+" · "+new Date(e.created_at).toLocaleString()+" · "+e.message_id);
+ for(const e of events.events)eventRow(node("deliveryEvents"),e.kind,e.created_at," · "+e.message_id);
  if(!events.events.length)row(node("deliveryEvents"),"No events yet");
  const isAdmin=["owner","admin"].includes(user.user.role);
  show("invitesPanel",isAdmin);show("auditPanel",isAdmin);
@@ -310,15 +411,17 @@ async function dashboard(){
  if(isAdmin){
   const audit=await request("/audit");
   node("auditList").replaceChildren();
-  for(const e of audit.auditEvents)row(node("auditList"),e.action+" · "+new Date(e.created_at).toLocaleString());
+  for(const e of audit.auditEvents)eventRow(node("auditList"),e.action,e.created_at);
   if(!audit.auditEvents.length)row(node("auditList"),"No audit events yet");
  }
  if(!projects.projects.length)row(node("projectList"),"No projects provisioned");
  if(!domains.domains.length)row(node("domainList"),"No sender domains provisioned");
  show("loginView",false);show("mfaView",false);show("dashboard",true);
- status("");void loadHistory(0);
+ status("");void loadHistory(0);void loadUsage();
 }
 function reset(){
+ usageRequest++;show("usageReport",false);node("usageRange").value="7";node("timeMode").value="local";
+ for(const id of ["settingsSlug","settingsEmail","settingsRole","usageNotice"])node(id).textContent="";
  clearAuth();
  node("continueLogin").disabled=false;
  historyRequest++;historyOffset=0;historyNext=null;node("historyList").replaceChildren();node("historyNotice").textContent="";node("historyProject").replaceChildren();node("historyStatus").value="";
