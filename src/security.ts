@@ -22,9 +22,11 @@ export function seal(plaintext: string, base64Key: string): string {
 export function unseal(blob: string, base64Key: string): string {
   const [iv, tag, data, extra] = blob.split(".");
   const key = Buffer.from(base64Key, "base64");
-  if (!iv || !tag || !data || extra !== undefined || key.length !== 32) throw new Error("Invalid encrypted payload");
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
-  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  if (!iv || !tag || data === undefined || extra !== undefined || key.length !== 32 || !/^[A-Za-z0-9_-]{16}$/.test(iv) || !/^[A-Za-z0-9_-]{22}$/.test(tag) || !/^[A-Za-z0-9_-]*$/.test(data)) throw new Error("Invalid encrypted payload");
+  const nonce = Buffer.from(iv, "base64url"), authTag = Buffer.from(tag, "base64url");
+  if (nonce.length !== 12 || authTag.length !== 16) throw new Error("Invalid encrypted payload");
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+  decipher.setAuthTag(authTag);
   return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
 }
 export function issueCode(): string { return randomInt(0, 100_000_000).toString().padStart(8, "0"); }
@@ -32,7 +34,7 @@ export function codeHash(secret: string, id: string, emailHash: string, purpose:
   return createHmac("sha256", secret).update([id, emailHash, purpose, code].join(":"), "utf8").digest("hex");
 }
 export function equalDigest(a: string, b: string): boolean {
-  if (!/^[a-f0-9]{64}$/i.test(a) || !/^[a-f0-9]{64}$/i.test(b)) return false;
+  if (typeof a !== "string" || typeof b !== "string" || !/^[a-f0-9]{64}$/i.test(a) || !/^[a-f0-9]{64}$/i.test(b)) return false;
   const x = Buffer.from(a, "hex"), y = Buffer.from(b, "hex");
   return x.length === y.length && timingSafeEqual(x, y);
 }
