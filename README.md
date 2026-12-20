@@ -1,10 +1,10 @@
 # ProjectMail API
 
+**[Open live dashboard](https://projectmail-api-l0ug.onrender.com/console)** · Sign-in requires an authenticator.
+
 Transactional email and one-time codes for multiple applications.
 
 **Live API pilot** · [Health](https://projectmail-api-l0ug.onrender.com/health) · [Database readiness](https://projectmail-api-l0ug.onrender.com/ready)
-
-[Sign in to the hosted console](https://projectmail-api-l0ug.onrender.com/console) · Owner access requires an authenticator.
 
 [Local setup and API guide](docs/PROJECTMAIL_GUIDE.md) · [Deployment](docs/UNIFIED_LAUNCH_RUNBOOK.md) · [Screenshots](screenshots/)
 
