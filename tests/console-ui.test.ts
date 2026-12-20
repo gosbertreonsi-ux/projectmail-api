@@ -22,3 +22,45 @@ test("dashboard has message filters and clears one-time secrets on reset",()=>{
   assert.ok(consoleScript.includes("historyRequest++"));
   assert.ok(consoleScript.includes('"totpSecret","totpUri","recoveryOutput","invitationOutput"'));
 });
+
+test("sign-in separates first-time setup from recovery and clears expired secrets",async()=>{
+  const events=new Map<string,()=>Promise<void>>();
+  const makeElement=(id:string)=>({
+    value:"",textContent:"",hidden:false,
+    classList:{toggle(name:string,hidden:boolean):void{if(name==="hidden")get(id!).hidden=hidden}},
+    addEventListener(type:string,fn:Function){events.set(id+type,()=>fn({preventDefault(){}}))},
+    replaceChildren(){},focus(){},querySelectorAll(){return []}
+  });
+  const elements=new Map(Array.from(consolePage.matchAll(/id="([^"]+)"/g),([,id])=>[id!,makeElement(id!)] as const));
+  function get(id:string){return elements.get(id)!}
+  let first=true,now=0,tick=()=>{};
+  const posts:string[]=[];
+  new Script(consoleScript).runInNewContext({
+    document:{getElementById:get},Date:{now:()=>now},
+    setInterval:(fn:()=>void)=>{tick=fn},clearInterval(){},
+    fetch:async(path:string,init:{body?:string})=>{
+      if(init.body)posts.push(path);
+      const data=path.endsWith("/login")?{challenge:"test",enrollmentRequired:first,expiresInSeconds:300}:
+        path.endsWith("/enroll")?{secret:"setup-key"}:{error:"Rejected"};
+      return {ok:!data.error,json:async()=>data};
+    }
+  });
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  await events.get("loginFormsubmit")!();
+  assert.equal(get("totpSecret").textContent,"setup-key");
+  assert.equal(get("switchMethod").hidden,true);
+  get("otp").value="123456";
+  await events.get("mfaFormsubmit")!();
+  assert.equal(posts.at(-1),"/console/auth/mfa/verify");
+  now=300000;tick();
+  assert.equal(get("totpSecret").textContent,"");
+  assert.equal(get("loginView").hidden,false);
+  first=false;
+  await events.get("loginFormsubmit")!();
+  assert.equal(get("switchMethod").hidden,false);
+  await events.get("switchMethodclick")!();
+  get("savedCode").value="pmr_"+"a".repeat(40);
+  await events.get("recoverLoginsubmit")!();
+  assert.equal(posts.at(-1),"/console/auth/mfa/recover");
+  assert.equal(get("savedCode").value,"");
+});
