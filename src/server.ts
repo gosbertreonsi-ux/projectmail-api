@@ -220,7 +220,8 @@ app.post("/v1/otp/verify",asyncHandler(async(req,res)=>{
   } catch(e){await db.query("ROLLBACK");throw e} finally{db.release()}
   res.setHeader("Cache-Control","no-store");res.status(verified?200:400).json({verified});
 }));
-app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
+app.use((err:unknown,_req:Request,res:Response,next:NextFunction)=>{
+  if(res.headersSent){next(err);return;}
   if(err instanceof ApiError){if(err.code===401)res.setHeader("WWW-Authenticate",'Bearer realm="ProjectMail"');res.status(err.code).json({error:err.message});return}
   if(err instanceof TemplateInputError){res.status(400).json({error:"Invalid template fields"});return}
   const parserError=err as {type?:string}|null;
