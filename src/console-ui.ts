@@ -1,3 +1,17 @@
+import { renderTemplate, templates, type Template } from "./templates.js";
+
+const appName = "Agrorange";
+const sampleFields: Record<Template, Record<string,string>> = {
+  otp_code: { appName, code:"12345678" },
+  welcome: { appName },
+  order_created: { appName, orderNumber:"AG-1042" },
+  delivery_update: { appName, orderNumber:"AG-1042", status:"Out for delivery" },
+  custom_text: { appName, subject:"Your order is ready", text:"Your order is ready for pickup at the main desk." }
+};
+const previews = templates.map(template => ({
+  template, data:sampleFields[template], ...renderTemplate(template,sampleFields[template])
+}));
+
 export const consolePage = `<!doctype html>
 <html lang="en">
 <head>
@@ -45,7 +59,7 @@ export const consolePage = `<!doctype html>
   <p id="expiry"></p>
   <button id="restart" class="subtle" type="button">Back to sign in</button>
 </section>
-<section id="dashboard" class="hidden"><nav class="workspaceNav" aria-label="Workspace navigation"><strong>Workspace</strong><a href="#accountTitle">Overview</a><a href="#projectList">Projects</a><a href="#historyFilters">Messages</a><a href="#domainList">Sender domains</a><a href="#usageSummary">Usage &amp; limits</a><a href="#deliveryEvents">Delivery events</a><a href="#recoveryForm">Security</a></nav><div class="workspaceContent">
+<section id="dashboard" class="hidden"><nav class="workspaceNav" aria-label="Workspace navigation"><strong>Workspace</strong><a href="#accountTitle">Overview</a><a href="#projectList">Projects</a><a href="#historyFilters">Messages</a><a href="#templates">Templates &amp; OTP</a><a href="#domainList">Sender domains</a><a href="#usageSummary">Usage &amp; limits</a><a href="#deliveryEvents">Delivery events</a><a href="#recoveryForm">Security</a></nav><div class="workspaceContent">
   <div class="dashHead"><div><p class="eyebrow">Authenticated</p><h1 id="accountTitle"></h1><p id="userInfo"></p></div>
     <button id="logout" class="subtle">Sign out</button></div>
   <div class="metrics"><div class="panel"><small>Projects</small><strong id="projectCount">—</strong></div>
@@ -53,6 +67,43 @@ export const consolePage = `<!doctype html>
   <section class="panel"><h2>Sending activity</h2><p>Message accepted by our server does not guarantee inbox delivery.</p>
     <ul id="statusList"></ul></section>
   <section class="panel"><h2>Projects</h2><label>Find a project<input id="projectSearch" type="search" maxlength="100" placeholder="Search name or slug"></label><ul id="projectList"></ul></section>
+  <section class="panel" id="templates" aria-labelledby="templateTitle">
+    <h2 id="templateTitle">Templates &amp; OTP</h2>
+    <div class="templateGrid">
+      <div>
+        <label>Email template<select id="templatePicker">
+          <option value="otp_code">One-time code</option>
+          <option value="welcome">Welcome</option>
+          <option value="order_created">Order received</option>
+          <option value="delivery_update">Delivery update</option>
+          <option value="custom_text">Custom text</option>
+        </select></label>
+        <div id="otpSettings">
+          <label>Purpose<select id="otpPurpose">
+            <option value="email_verification">Verify email</option>
+            <option value="password_reset">Reset password</option>
+          </select></label>
+          <small>8 digits · 10 minutes · 5 attempts</small>
+          <p>Wait 60 seconds between requests. Each project allows three codes per address and purpose in 15 minutes.</p>
+        </div>
+      </div>
+      <article class="emailSample" aria-live="polite">
+        <small class="authStep">Sample only · no email sent</small>
+        <strong id="sampleSubject"></strong>
+        <p id="sampleBody"></p>
+        <code id="sampleName"></code>
+      </article>
+    </div>
+    <details id="templateExamples">
+      <summary>API examples</summary>
+      <p>Use your project’s Bearer key on the server. Include an Idempotency-Key when sending mail or issuing a code.</p>
+      <pre id="sendExample"></pre>
+      <div id="verifyExamplePanel">
+        <p>Use the returned challenge ID and the eight digits from the email. The six-digit console sign-in code is separate.</p>
+        <pre id="verifyExample"></pre>
+      </div>
+    </details>
+  </section>
   <section class="panel"><h2>Message history</h2><p>Masked recipient addresses only. Acceptance is not confirmed inbox delivery.</p>
     <form id="historyFilters"><div class="historyFilters">
       <label>Project<select id="historyProject"><option value="">All projects</option></select></label>
@@ -108,11 +159,41 @@ input,select{display:block;width:100%;min-height:46px;margin-top:6px;padding:11p
 #otp{font-size:1.25rem;letter-spacing:.35em;text-align:center}
 #expiry{font-size:.875rem;text-align:center;margin:16px 0 0;font-variant-numeric:tabular-nums}
 @media(max-width:540px){#loginView,#mfaView{padding:20px;margin:20px auto}#loginView input,#savedCode{font-size:16px}}
+
+#templates{grid-column:1/-1;scroll-margin-top:88px}
+.templateGrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:24px;margin:16px 0}
+.templateGrid label:first-child{margin-top:0}
+.emailSample,#templateExamples pre{background:#f7f6fd;border:1px solid var(--line);border-radius:10px;padding:20px;overflow-wrap:anywhere;white-space:pre-wrap}
+.emailSample strong{display:block;border-bottom:1px solid var(--line);padding-bottom:14px;font-size:1.1rem}
+.emailSample code{color:var(--muted)}
+#templateExamples summary{cursor:pointer;color:#5740be;font-weight:600;padding:10px 0}
+@media(max-width:720px){.templateGrid{grid-template-columns:minmax(0,1fr);gap:12px}}
 `;
 export const consoleScript = `"use strict";
 const node=id=>document.getElementById(id);
 const show=(id,visible)=>node(id).classList.toggle("hidden",!visible);
 const status=message=>{node("status").textContent=message;};
+const previews=${JSON.stringify(previews)};
+function renderPreview(){
+ const sample=previews.find(item=>item.template===node("templatePicker").value);
+ if(!sample)return;
+ const {template,data,subject,text}=sample;
+ const otp=template==="otp_code";
+ const purpose=node("otpPurpose").value;
+ const email="customer@example.com";
+ show("otpSettings",otp);show("verifyExamplePanel",otp);
+ node("sampleSubject").textContent=subject;
+ node("sampleBody").textContent=text;
+ node("sampleName").textContent=template;
+ const body=otp?{email,purpose,appName:data.appName}:{to:email,template,data};
+ node("sendExample").textContent=(otp?"POST /v1/otp/issue":"POST /v1/messages")+"\\n"+JSON.stringify(body,null,2);
+ node("verifyExample").textContent=otp?"POST /v1/otp/verify\\n"+JSON.stringify({
+   challengeId:"<challengeId from issue>",email,purpose,code:data.code
+ },null,2):"";
+}
+node("templatePicker").addEventListener("change",renderPreview);
+node("otpPurpose").addEventListener("change",renderPreview);
+renderPreview();
 let loginChallenge=null;
 let historyOffset=0,historyNext=null,historyRequest=0;
 async function loadHistory(offset=0){
