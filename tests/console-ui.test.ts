@@ -53,7 +53,9 @@ test("sign-in separates first-time setup from recovery and clears expired secret
   get("otp").value="123456";
   await events.get("mfaFormsubmit")!();
   assert.equal(posts.at(-1),"/console/auth/mfa/verify");
+  for(const id of ["userInfo","accountTitle","settingsEmail","usagePolicy"])get(id).textContent="old session";
   now=300000;tick();
+  for(const id of ["userInfo","accountTitle","settingsEmail","usagePolicy"])assert.equal(get(id).textContent,"");
   assert.equal(get("totpSecret").textContent,"");
   assert.equal(get("loginView").hidden,false);
   first=false;
