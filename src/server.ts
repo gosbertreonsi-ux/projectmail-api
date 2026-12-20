@@ -58,6 +58,7 @@ app.get("/ready",asyncHandler(async (_req,res)=>{
     res.status(ready?200:503).json({ready});
   }catch{res.status(503).json({ready:false})}
 }));
+app.get("/",(_req,res)=>res.redirect(302,"/console"));
 app.use("/console",consoleRoutes);
 app.use("/v1",(req:AuthRequest,res,next)=>{
   res.setHeader("Cache-Control","no-store");
