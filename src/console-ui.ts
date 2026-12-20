@@ -290,8 +290,11 @@ function row(list,text){
 }
 
 async function csrf(){return (await request("/auth/csrf")).csrfToken}
-async function authenticatedPost(path,data){
- return request(path,data,{"X-ProjectMail-CSRF":await csrf()});
+let sessionVersion=0;
+async function authenticatedPost(path,data,version){
+ const token=await csrf();
+ if(version!==sessionVersion)return;
+ return request(path,data,{"X-ProjectMail-CSRF":token});
 }
 function oneTimeText(element,text){
  element.textContent=text;
@@ -420,8 +423,12 @@ async function dashboard(){
  status("");void loadHistory(0);void loadUsage();
 }
 function reset(){
+ sessionVersion++;
  usageRequest++;show("usageReport",false);node("usageRange").value="7";node("timeMode").value="local";
- for(const id of ["settingsSlug","settingsEmail","settingsRole","usageNotice"])node(id).textContent="";
+ for(const id of ["settingsSlug","settingsEmail","settingsRole","usageNotice","accountTitle","userInfo",
+   "projectCount","domainCount","operationsStatus","periodTotal","hourVolume","dayVolume","suppressedCount","usagePolicy"])node(id).textContent="";
+ for(const id of ["projectList","domainList","statusList","usageDaily","eventCounts","deliveryEvents","auditList"])node(id).replaceChildren();
+ node("projectSearch").value="";node("inviteRole").value="developer";
  clearAuth();
  node("continueLogin").disabled=false;
  historyRequest++;historyOffset=0;historyNext=null;node("historyList").replaceChildren();node("historyNotice").textContent="";node("historyProject").replaceChildren();node("historyStatus").value="";
@@ -522,34 +529,41 @@ node("mfaForm").addEventListener("submit",verifyLogin);
 node("recoverLogin").addEventListener("submit",verifyLogin);
 node("recoveryForm").addEventListener("submit",async e=>{
  e.preventDefault();status("Generating recovery codes...");
+ const version=sessionVersion;
  try{
-  const result=await authenticatedPost("/auth/recovery-codes",{totpCode:node("recoveryOtp").value});
+  const result=await authenticatedPost("/auth/recovery-codes",{totpCode:node("recoveryOtp").value},version);
+  if(version!==sessionVersion)return;
   oneTimeText(node("recoveryOutput"),result.codes.join("\\n"));
   node("recoveryOtp").value="";
   status("Save the displayed codes offline. They will not be shown again.");
- }catch(err){status(err.message)}
+ }catch(err){if(version===sessionVersion)status(err.message)}
 });
 node("inviteForm").addEventListener("submit",async e=>{
  e.preventDefault();status("Creating invitation...");
+ const version=sessionVersion;
  try{
-  const result=await authenticatedPost("/invitations",{email:node("inviteEmail").value,role:node("inviteRole").value});
+  const result=await authenticatedPost("/invitations",{email:node("inviteEmail").value,role:node("inviteRole").value},version);
+  if(version!==sessionVersion)return;
   oneTimeText(node("invitationOutput"),result.invitationToken);
   status("Send the invitation token through a verified private channel.");
- }catch(err){status(err.message)}
+ }catch(err){if(version===sessionVersion)status(err.message)}
 });
 node("acceptInviteForm").addEventListener("submit",async e=>{
  e.preventDefault();status("Accepting invitation...");
+ const version=sessionVersion;
  try{
-  const result=await authenticatedPost("/invitations/accept",{token:node("acceptToken").value});
+  const result=await authenticatedPost("/invitations/accept",{token:node("acceptToken").value},version);
+  if(version!==sessionVersion)return;
   node("acceptToken").value="";
   status(result.notice);
- }catch(err){status(err.message)}
+ }catch(err){if(version===sessionVersion)status(err.message)}
 });
 node("restart").addEventListener("click",reset);
 node("logout").addEventListener("click",async()=>{
  try{
    const {csrfToken}=await request("/auth/csrf");
    await request("/auth/logout",{},{"X-ProjectMail-CSRF":csrfToken});
+   node("email").value="";node("accountSlug").value="";
    reset();
  }catch(err){status(err.message);}
 });
