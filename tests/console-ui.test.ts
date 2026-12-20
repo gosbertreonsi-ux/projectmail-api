@@ -1,3 +1,4 @@
+import { templates, renderTemplate } from "../src/templates.ts";
 import { Script } from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -63,4 +64,43 @@ test("sign-in separates first-time setup from recovery and clears expired secret
   await events.get("recoverLoginsubmit")!();
   assert.equal(posts.at(-1),"/console/auth/mfa/recover");
   assert.equal(get("savedCode").value,"");
+});
+
+test("template previews switch purpose, match real emails and never send",()=>{
+  const fields:Record<string,{value:string,textContent:string,hidden:boolean}>={};
+  const changes:Record<string,()=>void>={};
+  function element(id:string){
+    const field=Object.assign(fields[id]??{value:"",textContent:"",hidden:false},{
+      addEventListener(_:string,fn:()=>void){changes[id]=fn},
+      classList:{toggle(_:string,hide:boolean){fields[id]!.hidden=hide}}
+    });
+    fields[id]=field;
+    return field;
+  }
+  element("templatePicker").value="otp_code";
+  element("otpPurpose").value="email_verification";
+  const end=consoleScript.indexOf("let loginChallenge");
+  assert.ok(end>0);
+  new Script(consoleScript.slice(0,end)).runInNewContext({document:{getElementById:element}});
+  const payload=(id:string)=>JSON.parse(element(id).textContent.split("\n").slice(1).join("\n"));
+  assert.equal(payload("sendExample").purpose,"email_verification");
+  assert.equal(payload("sendExample").code,undefined);
+  element("otpPurpose").value="password_reset";
+  changes.otpPurpose!();
+  assert.equal(payload("sendExample").purpose,"password_reset");
+  assert.equal(payload("verifyExample").purpose,"password_reset");
+  assert.ok(element("sampleBody").textContent.includes(payload("verifyExample").code));
+  for(const template of templates){
+    assert.ok(consolePage.includes('value="'+template+'"'));
+    if(template==="otp_code")continue;
+    element("templatePicker").value=template;
+    changes.templatePicker!();
+    const body=payload("sendExample");
+    assert.equal(body.template,template);
+    const mail=renderTemplate(template,body.data);
+    assert.equal(element("sampleSubject").textContent,mail.subject);
+    assert.equal(element("sampleBody").textContent,mail.text);
+    assert.equal(element("otpSettings").hidden,true);
+    assert.equal(element("verifyExample").textContent,"");
+  }
 });
