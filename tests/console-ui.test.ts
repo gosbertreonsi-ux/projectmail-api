@@ -104,3 +104,49 @@ test("template previews switch purpose, match real emails and never send",()=>{
     assert.equal(element("verifyExample").textContent,"");
   }
 });
+
+test("analytics keeps the newest period and handles empty reports, errors and UTC",async()=>{
+  const makeNode=()=>({
+    value:"",textContent:"",hidden:false,children:[] as unknown[],
+    setAttribute(){},addEventListener(){},
+    replaceChildren(){this.children=[]},
+    append(...values:unknown[]){this.children.push(...values)},
+    appendChild(value:unknown){this.children.push(value)}
+  });
+  const nodes:Record<string,ReturnType<typeof makeNode>>={};
+  const node=(id:string)=>nodes[id]??=makeNode();
+  const pending:Record<string,(value:unknown)=>void>={};
+  const api=new Script(consoleScript.slice(consoleScript.indexOf("let usageRequest"),consoleScript.indexOf("async function dashboard"))+
+    "\n({loadUsage,timestamp})").runInNewContext({
+      node,document:{createElement:makeNode},
+      show:(id:string,on:boolean)=>{node(id).hidden=!on},
+      row:(list:ReturnType<typeof makeNode>,text:string)=>list.append(text),
+      request:(path:string)=>new Promise(resolve=>{pending[path]=resolve})
+    });
+  const empty={periodDays:7,volume:{last_hour:0,last_day:0},daily:[],deliveryEvents:[],suppressedRecipientCount:0};
+  node("usageRange").value="7";
+  const slow=api.loadUsage();
+  node("usageRange").value="30";
+  const fast=api.loadUsage();
+  pending["/usage?days=30"]!({...empty,periodDays:30,daily:[{day:"2026-12-01",count:3},{day:"2026-12-02",count:7}],
+    deliveryEvents:[{kind:"submitted",count:9}],policy:{paused:true,hourly_limit:20,daily_limit:100,recipient_hourly_limit:2}});
+  await fast;
+  pending["/usage?days=7"]!(empty);await slow;
+  assert.equal(node("periodTotal").textContent,"10");
+  assert.equal(node("periodLabel").textContent,"Messages · 30 days");
+  assert.match(node("usagePolicy").textContent,/Paused/);
+  assert.equal(node("usageDaily").children.length,2);
+  assert.equal(node("eventCounts").children.length,1);
+  node("usageRange").value="7";
+  const retry=api.loadUsage();
+  pending["/usage?days=7"]!(null);await retry;
+  assert.equal(node("usageReport").hidden,true);
+  assert.match(node("usageNotice").textContent,/retry/);
+  const refresh=api.loadUsage();
+  pending["/usage?days=7"]!(empty);await refresh;
+  assert.equal(node("usageReport").hidden,false);
+  assert.equal(node("periodTotal").textContent,"0");
+  assert.match(String(node("usageDaily").children[0]),/No messages/);
+  node("timeMode").value="utc";
+  assert.match(api.timestamp("2026-12-01T23:30:00Z").textContent,/ UTC$/);
+});
