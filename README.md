@@ -2,6 +2,10 @@
 
 Transactional email and one-time codes for multiple applications.
 
+**Live API pilot** · [Health](https://projectmail-api-l0ug.onrender.com/health) · [Database readiness](https://projectmail-api-l0ug.onrender.com/ready)
+
+The console runs locally during the pilot.
+
 [Local setup and API guide](docs/PROJECTMAIL_GUIDE.md) · [Deployment](docs/UNIFIED_LAUNCH_RUNBOOK.md) · [Screenshots](screenshots/)
 
 ## Console
