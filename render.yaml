@@ -29,7 +29,7 @@ services:
       - key: MAX_PROJECT_MESSAGES_PER_DAY
         value: '100'
       - key: MAIL_FROM_NAME
-        value: ProjectMail
+        value: LIMITED
       - key: DATABASE_URL
         sync: false
       - key: BREVO_API_KEY
